@@ -1,0 +1,284 @@
+"""Fast path for common commands: no AI model, answers in milliseconds.
+
+Ported from the old web Jarvis's route(). Parsing is pure (plan() returns what to
+do); Router.handle() then runs it through the same ToolRegistry as the AI, so the
+same allowlist, permission checks and audit log apply. Anything not recognised
+returns None and goes to the AI agent.
+
+Commands can be chained: "open steam and set the volume to 30". If any part isn't
+recognised, the whole sentence goes to the AI instead (it may be one name, like
+"tom and jerry").
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from core.timers import parse_duration
+from core.tool_registry import ToolRegistry
+from tools.applications import SITES
+
+
+@dataclass(frozen=True)
+class Action:
+    tool: str
+    args: dict[str, Any] = field(default_factory=dict)
+    fallback: "Action | None" = None     # tried if this one fails ("open netflix": app, else website)
+
+
+@dataclass(frozen=True)
+class Plan:
+    actions: tuple[Action, ...] = ()
+    reply: str | None = None            # answered without any tool
+
+
+_WAKE = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?jarvis\b[\s,.:!-]*", re.I)
+_POLITE = re.compile(r"\b(?:please|can you|could you|would you|will you|kindly|for me|jarvis)\b", re.I)
+_SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and then\s+|\s+then\s+|\s+and\s+)\s*")
+
+
+def normalize(text: str) -> str:
+    s = _WAKE.sub("", text.strip())
+    s = _POLITE.sub(" ", s.lower())
+    s = re.sub(r"[?!.]+$", "", s)
+    s = s.replace("’", "'")
+    return re.sub(r"\s+", " ", s).strip(" ,")
+
+
+_FOLDER = re.compile(r"^(?:my |the )?(desktop|documents?|downloads?|screenshots|recycle bin|trash|home)(?: folder)?$"
+                     r"|^(?:my |the )?(music|videos?|pictures|photos)(?: folder)$|^[a-z] drive$")
+_APP_FIRST = {"spotify", "whatsapp", "netflix", "instagram", "discord", "telegram", "teams", "zoom", "steam",
+              "chatgpt", "claude"}
+_DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(/\S*)?$")
+
+_POWER = [
+    (re.compile(r"^(shut ?down|turn off|power off|switch off)( (my|the|this))?( (pc|computer|laptop|system))?$"), "shutdown"),
+    (re.compile(r"^(restart|reboot)( (my|the|this))?( (pc|computer|laptop|system))?$"), "restart"),
+    (re.compile(r"^(go to sleep|sleep|sleep mode|hibernate|put (my |the |this )?(pc|computer|laptop) to sleep)$"), "sleep"),
+    (re.compile(r"^(sign out|log ?out|log ?off|sign off)( of windows)?$"), "signout"),
+]
+_KEY_SHORTCUTS = [
+    (r"^select (all|everything)$", "control a"), (r"^copy( (that|it|this))?$", "control c"),
+    (r"^paste( (that|it|this|here))?$", "control v"), (r"^cut( (that|it|this))?$", "control x"),
+    (r"^undo( (that|it|this))?$", "control z"), (r"^redo( (that|it|this))?$", "control y"),
+    (r"^save( (it|this|that|the file|the document))?$", "control s"), (r"^(open )?(a )?new tab$", "control t"),
+    (r"^close (the |this )?tab$", "control w"), (r"^(refresh|reload)( (the |this )?page)?$", "f5"),
+    (r"^scroll down$", "page down"), (r"^scroll up$", "page up"),
+]
+
+
+_TYPE_APPS = {"notepad", "word", "wordpad", "chrome", "edge", "brave", "whatsapp", "discord", "excel", "onenote",
+              "sticky notes", "vs code", "visual studio code", "teams", "outlook", "telegram", "google docs"}
+
+
+def _split_type_target(what: str) -> tuple[str, str | None]:
+    """'Hello world into Notepad' -> ('Hello world', 'notepad'). 'into X' always names the
+    app; 'in X' / 'on X' only for known apps or 'X app/window' ('type I am in love' stays text)."""
+    m = re.fullmatch(r"(?is)(.+?)\s+(into|in|on)\s+(?:the\s+|my\s+)?([\w .+-]{2,40}?)(\s+(?:app|window))?[\s.!?]*", what)
+    if not m:
+        return what, None
+    app = m[3].strip().lower()
+    if m[2].lower() == "into" or m[4] or app in _TYPE_APPS:
+        return m[1].strip(), app
+    return what, None
+
+
+def _one(tool: str, fallback: Action | None = None, **args) -> Plan:
+    return Plan((Action(tool, args, fallback),))
+
+
+def _open_target(target: str) -> Plan | None:
+    target = re.sub(r"^(the|my) ", "", target)
+    target = re.sub(r" (website|site|app|application|program)$", "", target).strip()
+    if not target or " and " in target:          # "open chrome and spotify" / "tom and jerry": let the AI decide
+        return None
+    if _FOLDER.match(target):
+        return _one("open_folder", name=target)
+    key = re.sub(r"[^a-z0-9 ]", "", target).strip()
+    site = SITES.get(target) or SITES.get(key) or SITES.get(key.replace(" ", ""))
+    dotted = target.replace(" dot ", ".")
+    if not site and _DOMAIN.match(dotted):
+        site = "https://" + dotted
+    if site and key.replace(" ", "") not in _APP_FIRST:
+        return _one("open_website", url=site)
+    web = Action("open_website", {"url": site}) if site else None
+    return _one("open_app", fallback=web, name=target)
+
+
+def _clause(s: str, original: str) -> Plan | None:
+    m: re.Match | None
+
+    # never send messages or call people
+    if re.match(r"^(send|message|text|e-?mail|mail|call|dial|ring|reply|post|tweet)\b", s):
+        return Plan(reply="I won't send messages, make calls or post anything myself. I can open the app, "
+                          "and you can take it from there.")
+
+    # time and date
+    if re.fullmatch(r"(what('s| is) the )?time( is it)?( now)?|what time is it( now)?|time", s):
+        return Plan(reply=f"It's {datetime.now().strftime('%I:%M %p').lstrip('0')}.")
+    if re.fullmatch(r"(what('s| is) )?(the |today's )?date( today)?|what day is (it|today)( today)?", s):
+        return Plan(reply=f"Today is {datetime.now().strftime('%A, %d %B %Y')}.")
+
+    # timers and reminders
+    if (m := re.fullmatch(r"remind me (?:in|after) (.+?) to (.+)", s)) or (m := re.fullmatch(r"remind me to (.+?) in (.+)", s)):
+        dur, what = (m[1], m[2]) if s.startswith("remind me in") or s.startswith("remind me after") else (m[2], m[1])
+        if (secs := parse_duration(dur)):
+            return _one("set_timer", seconds=secs, label=what)
+    if re.search(r"\b(timer|countdown)\b", s) and not re.search(r"\b(cancel|stop|clear|delete|how|what|which|list)\b", s):
+        if (secs := parse_duration(s)):
+            return _one("set_timer", seconds=secs, label="")
+    if re.fullmatch(r"(cancel|stop|clear) (all )?(the |my )?(timers?|alarms?|reminders?)", s):
+        return _one("cancel_timers")
+    if re.fullmatch(r"(what|which|list|show)( are)?( my| the)? (timers?|reminders?)( are running| running)?|how long (is )?left( on (the|my) timer)?", s):
+        return _one("list_timers")
+
+    # music: pause / play / skip / what's playing
+    if re.fullmatch(r"pause|stop|pause (the |this )?(music|song|track|spotify|video|it|playback)|"
+                    r"stop (the )?(music|song|songs|track|playback|playing|spotify|video|it)|turn off (the )?music", s):
+        return _one("media_control", action="pause")
+    if re.fullmatch(r"resume|unpause|continue|continue playing|play|play (the |some |my )?(music|songs|song|track|spotify|video|it)|"
+                    r"resume (the )?(music|song|track|spotify|video|it|playback)|turn on (the )?music|start (the )?music", s):
+        return _one("media_control", action="play")
+    if re.fullmatch(r"next|skip|skip (it|this|this song|this one|this track|the song|song)|next (song|track|one|video)|"
+                    r"play (the )?next( song| track| one)?|change (the )?song", s):
+        return _one("media_control", action="next")
+    if re.fullmatch(r"previous|go back|last song|previous (song|track|one|video)|play (the )?(previous|last) (song|track|one)|play that again", s):
+        return _one("media_control", action="previous")
+    if re.fullmatch(r"what('s| is) (playing|this song|the song|that song)|what song is (this|playing|that)|"
+                    r"which song is (this|playing)|who (sings|sang) (this|that)( song)?|song name", s):
+        return _one("now_playing")
+
+    # volume
+    if re.fullmatch(r"un ?mute( (the )?(sound|volume|audio|pc|computer|it))?", s):
+        return _one("mute", muted=False)
+    if re.fullmatch(r"mute( (the )?(sound|volume|audio|pc|computer|it))?", s):
+        return _one("mute", muted=True)
+    if (m := re.search(r"(?:volume|sound)(?: level)? (?:to |at |on )?(\d{1,3})(?: ?%| percent)?$", s)) or \
+       (m := re.match(r"(?:set|turn|change|put) (?:the )?(?:volume|sound) (?:to |at )?(\d{1,3})", s)):
+        return _one("set_volume", level=min(100, int(m[1])))
+    if re.search(r"\b(max|maximum|full) volume\b|volume (to )?(the )?(max|maximum|full)\b", s):
+        return _one("set_volume", level=100)
+    if re.fullmatch(r"what('s| is) the volume( level)?|volume level|how loud is it", s):
+        return _one("get_volume")
+    step = 25 if re.search(r"\b(a lot|much|way)\b", s) else 10
+    if re.search(r"volume up|turn (it|the volume|the sound|the music) up|louder|increase (the )?(volume|sound)|raise (the )?volume", s):
+        return _one("change_volume", direction="up", step=step)
+    if re.search(r"volume down|turn (it|the volume|the sound|the music) down|quieter|softer|lower (the )?(volume|sound)|"
+                 r"decrease (the )?(volume|sound)|reduce (the )?(volume|sound)", s):
+        return _one("change_volume", direction="down", step=step)
+
+    # play: a game if one is installed with that name, else Spotify
+    if (m := re.fullmatch(r"(?:play|put on|start playing) (.+)", s)):
+        q, kind = m[1].strip(), "any"
+        if (mm := re.fullmatch(r"(.+?) (?:on|in) (?:youtube|yt|you tube)", q)):
+            return _one("web_search", query=mm[1], site="youtube")
+        if (mm := re.fullmatch(r"(.+?) (?:on|in|from) spotify", q)):
+            q, kind = mm[1], "song"
+        if (mm := re.fullmatch(r"(?:the |a )?(?:video )?game (.+)", q)) or (mm := re.fullmatch(r"(.+?) (?:the )?game", q)):
+            q, kind = mm[1], "game"
+        elif (mm := re.fullmatch(r"(?:the |a |some )?(?:song|track|music|album|playlist)s? (?:called |named |by )?(.+)", q)) or \
+             (mm := re.fullmatch(r"(.+?) (?:song|songs|track|music)", q)):
+            q, kind = mm[1], "song"
+        q = re.sub(r"^(some|my|a few) ", "", q)
+        return _one("play", query=q, kind=kind)
+
+    # web search
+    if (m := re.fullmatch(r"(?:search|look up|google)(?: for)? (.+?)(?: on (youtube|wikipedia|amazon|google))?", s)):
+        return _one("web_search", query=m[1], site=m[2] or "google")
+
+    # screen, windows, keyboard
+    if re.fullmatch(r"((take|grab|capture|get)( me)? (a |the )?(screen ?shot|screen capture)|screen ?shot)", s):
+        return _one("screenshot")
+    for pattern, keys in _KEY_SHORTCUTS:
+        if re.fullmatch(pattern, s):
+            return _one("press_keys", keys=keys)
+    if (m := re.fullmatch(r"(?:press|hit|push)(?: the)? (.+?)(?: key| button)?", s)):
+        return _one("press_keys", keys=m[1])
+    if re.match(r"^(type|dictate)\b", s):
+        what = re.sub(r"(?is)^.*?\b(type|dictate)( out)?( this)?:?\s+", "", original, count=1).strip()
+        if not what or what.lower() == s:
+            return Plan(reply="What should I type?")
+        text, window = _split_type_target(what)
+        args = {"text": text, "window": window} if window else {"text": text}
+        return _one("type_text", **args)
+    if (m := re.fullmatch(r"(minimi[sz]e|maximi[sz]e|restore)( (this|that|the current|current|the))?( (window|app|application|screen))?( it)?", s)):
+        action = "minimize" if m[1].startswith("mini") else "maximize" if m[1].startswith("maxi") else "restore"
+        return _one("window_control", action=action)
+    if re.fullmatch(r"close (this|that|the current|current)( (window|app|application|program|one))?|close it", s):
+        return _one("close_window")
+    if re.fullmatch(r"show( me)? (the )?desktop|minimi[sz]e (all|everything)( (the )?windows)?|go to (the )?desktop", s):
+        return _one("show_desktop")
+
+    # lock, power (asks first), cancel
+    if re.fullmatch(r"lock( (my|the|this))?( (pc|computer|laptop|screen|system))?|lock it( up)?", s):
+        return _one("lock_pc")
+    if re.fullmatch(r"(cancel|abort|stop) (the )?(shut ?down|restart|reboot)", s):
+        return _one("cancel_shutdown")
+    for pattern, action in _POWER:
+        if pattern.fullmatch(s):
+            return _one("power", action=action)
+
+    # switch to an app that's open (or open it)
+    if (m := re.fullmatch(r"(?:switch|change|go back|jump|go) to (?:the )?(.+?)(?: app| window)?", s)) or \
+       (m := re.fullmatch(r"(?:bring up|focus on|focus) (?:the )?(.+?)(?: app| window)?", s)):
+        target = m[1]
+        opened = _open_target(target)
+        if SITES.get(target) or _DOMAIN.match(target):
+            return opened
+        fallback = opened.actions[0] if opened and len(opened.actions) == 1 else None
+        return _one("switch_to", fallback=fallback, name=target)
+
+    # close an app
+    if (m := re.fullmatch(r"(?:close|quit|exit|kill) (.+)", s)):
+        target = re.sub(r"^the ", "", m[1])
+        target = re.sub(r" (app|window|application|program)$", "", target).strip()
+        return _one("close_app", name=target) if target and " and " not in target else None
+
+    # apps, games, folders, websites
+    if (m := re.fullmatch(r"(?:open|launch|start|run) (.+)", s)):
+        return _open_target(m[1])
+    if (m := re.fullmatch(r"go to (.+)", s)):
+        return _open_target(m[1])
+    return None
+
+
+def plan(text: str) -> Plan | None:
+    """What to do for this sentence, or None to hand it to the AI."""
+    s = normalize(text)
+    if not s:
+        return None
+    if re.match(r"^(type|dictate)\b", s):      # "type salt and pepper" is one thing to type
+        return _clause(s, text)
+    parts = [p for p in _SPLIT.split(s) if p]
+    if len(parts) > 1:
+        plans = [_clause(p, p) for p in parts]
+        if all(plans) and not any(p.reply for p in plans):
+            return Plan(tuple(a for p in plans for a in p.actions))
+        if any(plans):
+            # some parts make sense alone, some don't: maybe it's one name ("play rock and roll")
+            whole = _clause(s, text)
+            return whole if whole and whole.actions and whole.actions[0].tool == "play" else None
+    return _clause(s, text)
+
+
+class Router:
+    def __init__(self, registry: ToolRegistry):
+        self.registry = registry
+
+    async def handle(self, text: str) -> str | None:
+        p = plan(text)
+        if p is None:
+            return None
+        if p.reply is not None:
+            return p.reply
+        messages = []
+        for action in p.actions:
+            result = await self.registry.execute(action.tool, action.args, "user")
+            if not result.ok and action.fallback:
+                fb = await self.registry.execute(action.fallback.tool, action.fallback.args, "user")
+                result = fb if fb.ok else result
+            messages.append(result.message)
+        return " ".join(messages)

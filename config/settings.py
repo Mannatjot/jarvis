@@ -49,6 +49,22 @@ class AssistantSettings(_Strict):
     name: str = "JARVIS"
 
 
+class AgentSettings(_Strict):
+    max_rounds: int = Field(3, ge=1, le=6)        # model calls per request
+    history_turns: int = Field(10, ge=1, le=50)   # past exchanges kept in context
+
+
+class PcHelperSettings(_Strict):
+    install_dir: str = "~/Jarvis"                 # where the old Jarvis (and its helper) is installed
+    port: int = Field(8765, ge=1024, le=65535)
+    timeout: float = Field(20.0, gt=0)
+    start_if_missing: bool = True
+
+    @property
+    def install_path(self) -> Path:
+        return Path(self.install_dir).expanduser()
+
+
 class Paths(_Strict):
     root: Path = ROOT
     data: Path = ROOT / "data"
@@ -58,6 +74,8 @@ class Paths(_Strict):
 class Settings(_Strict):
     ollama: OllamaSettings = OllamaSettings()
     assistant: AssistantSettings = AssistantSettings()
+    agent: AgentSettings = AgentSettings()
+    pc_helper: PcHelperSettings = PcHelperSettings()
     paths: Paths = Paths()
 
 

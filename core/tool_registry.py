@@ -1,0 +1,157 @@
+"""The controlled tool-execution layer.
+
+Every action, whether the AI model asked for it or the user said it directly, goes
+through ToolRegistry.execute():
+
+    allowlist (config/permissions.py) -> schema validation -> content rules
+      -> permission check (may ask the user) -> run with a timeout -> audit log
+
+Nothing the model writes is ever executed as code or shell text: it can only name
+a registered tool and pass arguments that fit that tool's schema.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from config.permissions import TOOL_POLICY, Policy, Risk
+from security.action_validator import validate
+from security.audit_logger import AuditLogger
+from security.permission_manager import PermissionManager, Source, stricter
+
+log = logging.getLogger(__name__)
+
+
+class Args(BaseModel):
+    """Base class for tool arguments: unknown fields are an error, not ignored."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class NoArgs(Args):
+    pass
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    ok: bool
+    message: str                       # short, speakable; also what the model sees
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+Handler = Callable[[Any], Awaitable[ToolResult]]
+# Looks at the live PC state before running (e.g. which window keystrokes would land in)
+# and may demand stricter approval: returns (risk, reason) or None.
+Precheck = Callable[[Any], Awaitable["tuple[Risk, str] | None"]]
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    params: type[BaseModel]
+    handler: Handler
+    summary: Callable[[Any], str] | None = None   # "Shut down the PC" for approval prompts
+    timeout: float = 20.0
+    precheck: Precheck | None = None
+
+    def describe(self, args: BaseModel) -> str:
+        if self.summary:
+            return self.summary(args)
+        shown = ", ".join(f"{k}={v!r}" for k, v in args.model_dump().items())
+        return f"{self.name}({shown})"
+
+
+def _clean_schema(node: Any) -> Any:
+    """Pydantic schemas carry 'title' keys the model doesn't need; drop them."""
+    if isinstance(node, dict):
+        return {k: _clean_schema(v) for k, v in node.items() if k != "title"}
+    if isinstance(node, list):
+        return [_clean_schema(v) for v in node]
+    return node
+
+
+class ToolRegistry:
+    def __init__(self, permissions: PermissionManager, audit: AuditLogger,
+                 policy: dict[str, Policy] | None = None):
+        self.permissions = permissions
+        self.audit = audit
+        self.policy = TOOL_POLICY if policy is None else policy
+        self._tools: dict[str, Tool] = {}
+
+    def register(self, tool: Tool) -> None:
+        if tool.name not in self.policy:
+            raise ValueError(f"Tool {tool.name!r} is not in the allowlist (config/permissions.py).")
+        if tool.name in self._tools:
+            raise ValueError(f"Tool {tool.name!r} is registered twice.")
+        self._tools[tool.name] = tool
+
+    def register_all(self, tools: list[Tool]) -> None:
+        for t in tools:
+            self.register(t)
+
+    def names(self) -> list[str]:
+        return list(self._tools)
+
+    def llm_schemas(self) -> list[dict]:
+        """Ollama/OpenAI-style tool list: only tools the model may use."""
+        out = []
+        for t in self._tools.values():
+            if not self.policy[t.name].llm:
+                continue
+            out.append({"type": "function", "function": {
+                "name": t.name, "description": t.description,
+                "parameters": _clean_schema(t.params.model_json_schema()),
+            }})
+        return out
+
+    async def execute(self, name: str, raw_args: dict[str, Any] | None, source: Source,
+                      parse_error: str | None = None) -> ToolResult:
+        tool = self._tools.get(name)
+        if tool is None:
+            self.audit.record("rejected", source=source, tool=name, args=raw_args, why="unknown tool")
+            return ToolResult(False, f"There is no tool called {name}.")
+
+        verdict = validate(name, tool.params, raw_args, parse_error)
+        if not verdict.ok:
+            self.audit.record("rejected", source=source, tool=name, args=raw_args, why=verdict.error)
+            return ToolResult(False, verdict.error)
+        args = verdict.args
+        summary = tool.describe(args)
+
+        policy = self.policy[name]
+        escalate_to, reasons = verdict.escalate_to, [verdict.reason] if verdict.reason else []
+        if tool.precheck:
+            extra = await tool.precheck(args)
+            if extra:
+                escalate_to = stricter(extra[0], escalate_to)
+                reasons.append(extra[1])
+        reason = " ".join(reasons)
+        if escalate_to:
+            self.audit.record("escalated", source=source, tool=name, args=args.model_dump(),
+                              to=escalate_to.value, why=reason)
+        decision = await self.permissions.authorize(name, policy, source, summary, escalate_to, reason)
+        if not decision.allowed:
+            self.audit.record("denied", source=source, tool=name, args=args.model_dump(),
+                              risk=decision.risk.value, how=decision.how, why=decision.message)
+            return ToolResult(False, decision.message or "Not allowed.")
+
+        try:
+            result = await asyncio.wait_for(tool.handler(args), timeout=tool.timeout)
+        except asyncio.TimeoutError:
+            result = ToolResult(False, f"{summary} took too long and was stopped.")
+        except asyncio.CancelledError:
+            self.audit.record("cancelled", source=source, tool=name, args=args.model_dump())
+            raise
+        except Exception as e:   # a broken tool must not take JARVIS down
+            log.exception("tool %s failed", name)
+            result = ToolResult(False, f"That failed: {getattr(e, 'user_message', None) or e}")
+
+        self.audit.record("executed", source=source, tool=name, args=args.model_dump(),
+                          risk=decision.risk.value, how=decision.how, ok=result.ok, result=result.message)
+        return result

@@ -13,3 +13,13 @@ allow_remote = false
 
 [assistant]
 name = "JARVIS"
+
+[agent]
+max_rounds = 3          # AI model calls per request (tool call, then answer)
+history_turns = 10      # past exchanges the AI remembers in a conversation
+
+[pc_helper]
+install_dir = "~/Jarvis"   # the installed old Jarvis; its helper does the Windows actions
+port = 8765
+timeout = 20.0
+start_if_missing = true    # start the helper hidden if the old Jarvis isn't running

@@ -1,0 +1,85 @@
+"""The AI agent: Qwen decides, the tool registry acts.
+
+Loop (at most `max_rounds` model calls):
+  1. Send the conversation and the allowed tool schemas to the model.
+  2. No tool calls -> its text is the answer.
+  3. Tool calls -> each goes through ToolRegistry.execute (validation, permissions,
+     audit). Results go back to the model as tool messages.
+  4. If every call worked and the model said nothing, answer with the tool results
+     directly instead of a second model call (saves 1 to 3 seconds).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from core.conversation import Conversation
+from core.ollama_client import OllamaClient, OllamaError
+from core.tool_registry import ToolRegistry, ToolResult
+
+log = logging.getLogger(__name__)
+
+EventSink = Callable[[str, dict[str, Any]], None]
+
+
+def _no_events(kind: str, data: dict[str, Any]) -> None:
+    pass
+
+
+class Agent:
+    def __init__(self, llm: OllamaClient, registry: ToolRegistry, conversation: Conversation,
+                 *, max_rounds: int = 3, on_event: EventSink = _no_events):
+        self.llm = llm
+        self.registry = registry
+        self.conversation = conversation
+        self.max_rounds = max_rounds
+        self.on_event = on_event
+
+    async def handle(self, text: str) -> str:
+        conv = self.conversation
+        conv.start_turn(text)
+        tools = self.registry.llm_schemas()
+        results: list[ToolResult] = []
+        try:
+            for round_no in range(self.max_rounds):
+                self.on_event("thinking", {"round": round_no + 1})
+                # the last round gets no tools, so the model has to answer in words
+                offer = tools if round_no < self.max_rounds - 1 else None
+                reply = await self.llm.chat(conv.messages(), tools=offer)
+
+                if not reply.tool_calls:
+                    answer = reply.content or self._summary(results) or "Sorry, I didn't get that."
+                    conv.add({"role": "assistant", "content": answer})
+                    return answer
+
+                conv.add({"role": "assistant", "content": reply.content, "tool_calls": [
+                    {"function": {"name": c.name, "arguments": c.arguments}} for c in reply.tool_calls]})
+                round_results = []
+                for call in reply.tool_calls:
+                    self.on_event("tool_start", {"tool": call.name, "args": call.arguments})
+                    result = await self.registry.execute(call.name, call.arguments, "llm", call.parse_error)
+                    self.on_event("tool_done", {"tool": call.name, "ok": result.ok, "message": result.message})
+                    conv.add({"role": "tool", "tool_name": call.name, "content": result.message})
+                    round_results.append(result)
+                results += round_results
+
+                if all(r.ok for r in round_results) and not reply.content:
+                    answer = self._summary(round_results)
+                    conv.add({"role": "assistant", "content": answer})
+                    return answer
+            answer = self._summary(results) or "I couldn't finish that."
+            conv.add({"role": "assistant", "content": answer})
+            return answer
+        except OllamaError as e:
+            log.warning("agent: %s", e)
+            conv.drop_last_turn()
+            return e.user_message
+        except BaseException:
+            conv.drop_last_turn()   # cancelled or crashed: don't leave half a turn in the history
+            raise
+
+    @staticmethod
+    def _summary(results: list[ToolResult]) -> str:
+        return " ".join(r.message for r in results).strip()
