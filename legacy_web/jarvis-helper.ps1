@@ -867,6 +867,8 @@ try {
         $ctx = $listener.GetContext()
         $req = $ctx.Request
         try {
+            # Only this PC may talk to Jarvis: refuse anything from the network, even with a forged Host header.
+            if (-not $req.IsLocal -or -not [Net.IPAddress]::IsLoopback($req.RemoteEndPoint.Address)) { Send-Json $ctx 403 @{ ok = $false; error = "forbidden" }; continue }
             # Reject requests addressed to any other host name (DNS rebinding).
             if ($req.Headers['Host'] -ne "localhost:$Port") { Send-Json $ctx 403 @{ ok = $false; error = "forbidden" }; continue }
 
