@@ -1,0 +1,16 @@
+﻿# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local runtime data (models, browsers, database, logs) — never commit
+models/
+data/
+.runtime/
+*.log
+token-*.txt
+
+# Local secrets
+config/local_settings.toml
+.env
