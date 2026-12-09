@@ -2,9 +2,11 @@
 
     python main.py check   check Ollama + the model, load it, show speed and GPU use
     python main.py chat    type commands and questions; JARVIS acts on the PC (Ctrl+C stops a request)
+    python main.py voice   talk to it: "Hey Jarvis, ..." (Ctrl+C quits)
+    python main.py mic     10-second microphone and wake word check
     python main.py audit   show the last actions from the audit log
 
-Voice and the dashboard arrive in later phases.
+The dashboard arrives in a later phase.
 """
 
 from __future__ import annotations
@@ -99,6 +101,112 @@ async def cmd_chat(settings: Settings) -> int:
     return 0
 
 
+_STATE_TEXT = {"idle": "Waiting for \"Hey Jarvis\"", "listening": "Listening...", "thinking": "Thinking",
+               "speaking": "Speaking"}
+
+
+async def cmd_voice(settings: Settings) -> int:
+    from voice.audio_manager import Microphone, Speaker
+    from voice.speech_to_text import SpeechToText
+    from voice.text_to_speech import TextToSpeech
+    from voice.voice_loop import VoiceApprover, VoiceAssistant
+    from voice.wake_word import VoiceActivity, WakeWord
+
+    vs, models = settings.voice, settings.paths.models
+    print("Loading voice models...", flush=True)
+    try:
+        wake = WakeWord(models / "openwakeword", vs.wake_model)
+        vad = VoiceActivity(models / "openwakeword")
+        tts = TextToSpeech(models / "piper" / vs.tts_voice, vs.tts_speed)
+        stt = SpeechToText(vs.whisper_model, models / "whisper", language=vs.whisper_language,
+                           threads=vs.whisper_threads, beam_size=vs.whisper_beam_size)
+        await asyncio.gather(asyncio.to_thread(tts.load), asyncio.to_thread(stt.load))
+    except FileNotFoundError as e:
+        print(f"A voice model is missing: {e}")
+        return 1
+
+    holder: dict = {}
+
+    def notify(msg: str) -> None:
+        print(f"  [{msg}]")
+        if "assistant" in holder:
+            holder["assistant"].announce(msg)
+
+    approver = VoiceApprover()
+    jarvis = Orchestrator(settings, approver, notify=notify, on_event=show_event)
+
+    async def handle(text: str) -> str:
+        print(f"You: {text}")
+        reply = await jarvis.handle(text)
+        print(f"JARVIS: {reply.text}  ({reply.via}, {reply.seconds:.1f}s)")
+        return reply.text
+
+    last = {"state": None}
+
+    def on_state(state, detail: str) -> None:
+        if state.value != last["state"]:
+            last["state"] = state.value
+            print(f"[{_STATE_TEXT[state.value]}]", flush=True)
+
+    # Load Qwen in the background so the first question isn't slow; simple commands work meanwhile.
+    async def warm_llm() -> None:
+        try:
+            await jarvis.llm.load()
+        except OllamaError as e:
+            print(f"  ({e.user_message} Simple commands still work.)")
+    warm = asyncio.create_task(warm_llm())
+
+    try:
+        async with Microphone(vs.input_device) as mic:
+            assistant = VoiceAssistant(vs, mic, Speaker(vs.output_device), Speaker(vs.output_device),
+                                       wake, vad, stt, tts, handle, on_state=on_state)
+            approver.assistant = holder["assistant"] = assistant
+            print("Ready. Say \"Hey Jarvis\", then your command. Press Ctrl+C to quit.\n")
+            await assistant.run()
+    except Exception as e:
+        if type(e).__name__ == "PortAudioError":
+            print(f"I can't use the microphone ({e}). Check Settings > Privacy & security > Microphone, "
+                  "and that 'Let desktop apps access your microphone' is on.")
+            return 1
+        raise
+    finally:
+        warm.cancel()
+        await jarvis.aclose()
+    return 0
+
+
+async def cmd_mic(settings: Settings) -> int:
+    """10-second microphone check: a live level bar plus the wake word score."""
+    import numpy as np
+    from voice.audio_manager import Microphone
+    from voice.wake_word import WakeWord
+
+    wake = WakeWord(settings.paths.models / "openwakeword", settings.voice.wake_model)
+    print("Talk normally for 10 seconds, and say \"Hey Jarvis\" once.\n")
+    peak_level, best, loop = 0.0, 0.0, asyncio.get_running_loop()
+    async with Microphone(settings.voice.input_device) as mic:
+        end = loop.time() + 10
+        while loop.time() < end:
+            chunk = await mic.read()
+            rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+            level = min(1.0, np.log10(1 + rms) / 4)            # rough loudness, 0..1
+            score = wake.score(chunk)
+            peak_level, best = max(peak_level, level), max(best, score)
+            bar = "#" * int(level * 40)
+            mark = "  <- Hey Jarvis!" if score >= settings.voice.wake_threshold else ""
+            print(f"\r{bar:<40} {score:.2f}{mark:<18}", end="", flush=True)
+    print("\n")
+    if peak_level < 0.3:
+        print("I heard almost nothing. Check that the right microphone is the default in Windows Sound settings, "
+              "that it isn't muted (some laptops have a mic-mute key), and raise its input volume.")
+    elif best < settings.voice.wake_threshold:
+        print(f"The microphone works, but \"Hey Jarvis\" only scored {best:.2f} (needs "
+              f"{settings.voice.wake_threshold}). Try a little louder or closer, or lower wake_threshold.")
+    else:
+        print(f"All good: the microphone works and \"Hey Jarvis\" scored {best:.2f}.")
+    return 0
+
+
 def cmd_audit(settings: Settings) -> int:
     entries = AuditLogger(settings.paths.data / "audit").tail(25)
     if not entries:
@@ -112,7 +220,7 @@ def cmd_audit(settings: Settings) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="JARVIS local assistant")
-    parser.add_argument("command", choices=["check", "chat", "audit"], nargs="?", default="check")
+    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit"], nargs="?", default="check")
     args = parser.parse_args(argv)
 
     try:
@@ -125,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "audit":
         return cmd_audit(settings)
-    run = {"check": cmd_check, "chat": cmd_chat}[args.command]
+    run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice, "mic": cmd_mic}[args.command]
     try:
         return asyncio.run(run(settings))
     except KeyboardInterrupt:

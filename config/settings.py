@@ -65,10 +65,30 @@ class PcHelperSettings(_Strict):
         return Path(self.install_dir).expanduser()
 
 
+class VoiceSettings(_Strict):
+    wake_model: str = "hey_jarvis_v0.1"            # file in models/openwakeword (.onnx)
+    wake_threshold: float = Field(0.5, gt=0, lt=1)
+    wake_threshold_busy: float = Field(0.7, gt=0, lt=1)  # stricter while JARVIS talks (its own voice)
+    whisper_model: str = "small"                   # "base" is ~3x faster, a bit less accurate
+    whisper_language: str = "en"                   # "" = auto-detect (slower)
+    whisper_threads: int = Field(4, ge=1, le=16)
+    whisper_beam_size: int = Field(1, ge=1, le=5)
+    tts_voice: str = "en/en_GB/alan/medium/en_GB-alan-medium.onnx"   # under models/piper
+    tts_speed: float = Field(1.0, ge=0.5, le=2.0)  # >1 is faster
+    listen_timeout: float = Field(6.0, gt=0)       # seconds to start talking after the wake word
+    follow_up: float = Field(5.0, ge=0)            # seconds to listen for a follow-up without the wake word
+    end_silence: float = Field(0.8, gt=0)          # this much silence ends what you're saying
+    max_utterance: float = Field(15.0, gt=0)
+    earcons: bool = True                           # short tones when JARVIS starts/stops listening
+    input_device: str | int | None = None          # None = the Windows default microphone
+    output_device: str | int | None = None
+
+
 class Paths(_Strict):
     root: Path = ROOT
     data: Path = ROOT / "data"
     logs: Path = ROOT / "data" / "logs"
+    models: Path = ROOT / "models"
 
 
 class Settings(_Strict):
@@ -76,6 +96,7 @@ class Settings(_Strict):
     assistant: AssistantSettings = AssistantSettings()
     agent: AgentSettings = AgentSettings()
     pc_helper: PcHelperSettings = PcHelperSettings()
+    voice: VoiceSettings = VoiceSettings()
     paths: Paths = Paths()
 
 

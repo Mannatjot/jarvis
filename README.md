@@ -10,8 +10,9 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 0 | git, move the old web Jarvis to `legacy_web/`, lock the helper and n8n to this PC | Done |
 | 2 | Settings, logging, Ollama client, `main.py check/chat` | Done |
 | 3 | Agent, tool registry, security layer, bridge to the PC helper, fast-path router | Done (2026-12-10) |
-| 6 | Voice (moved up, comes after 3) | Next |
-| 4, 5, 7–10 | Desktop, browser, n8n, memory, dashboard, hardening | |
+| 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
+| 4 | Desktop automation | Next |
+| 5, 7–10 | Browser, n8n, memory, dashboard, hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -23,6 +24,7 @@ Needs Python 3.11+ and [Ollama](https://ollama.com) with the model pulled:
 ollama pull qwen2.5:7b
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts\download_models.py   # voice models into models\ (about 680 MB)
 ```
 
 ## Use
@@ -30,8 +32,29 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe main.py check   # Is Ollama up? Loads the model; shows speed and GPU share
 .\.venv\Scripts\python.exe main.py chat    # type commands/questions; JARVIS acts on the PC. Ctrl+C stops a request
+.\.venv\Scripts\python.exe main.py voice   # talk: "Hey Jarvis, open Spotify". Ctrl+C quits
+.\.venv\Scripts\python.exe main.py mic     # 10-second microphone + wake word check
 .\.venv\Scripts\python.exe main.py audit   # the last 25 actions from the audit log
 ```
+
+## Voice
+
+Everything runs on this PC, on the CPU, so the GPU stays free for Qwen.
+
+| Part | What | Speed here |
+|---|---|---|
+| Wake word | openWakeWord `hey_jarvis` | about 2 ms per 80 ms of audio |
+| End of speech | Silero VAD, 0.8 s of silence ends a sentence | about 1 ms per 80 ms |
+| Speech to text | faster-whisper `small`, int8 | 5 s of speech in about 1.3 s (`base`: 0.45 s) |
+| Text to speech | Piper `en_GB-alan-medium` | a sentence in about 0.1 s |
+
+Waiting for the wake word uses about 4–5 % of one CPU core and about 600 MB of memory.
+
+- Say "Hey Jarvis", wait for the beep, then speak. After an answer it keeps listening for 5 seconds, so a follow-up needs no wake word. "Thanks" or "never mind" ends it.
+- Saying "Hey Jarvis" while it talks stops it; while it is thinking, it cancels that request.
+- Yes/no questions (like power actions) can be answered by voice. Anything that needs MANUAL approval still needs a click on the dialog: voice cannot approve those.
+- Timers and reminders are spoken when they finish.
+- The old Chrome Jarvis also listens for "Jarvis". Close it while using this one, or both will answer.
 
 ## How a request is handled
 
@@ -68,7 +91,7 @@ Defaults are in `config/settings.toml`. Put personal changes in `config/local_se
 ## Layout so far
 
 ```
-main.py                       entry point (check, chat, audit)
+main.py                       entry point (check, chat, voice, mic, audit)
 config/settings.py            typed settings, localhost-only check
 config/settings.toml          defaults
 config/permissions.py         the tool allowlist and risk levels
@@ -84,6 +107,13 @@ security/                     validator, permission manager, GUI confirm dialog,
 tools/pc_helper.py            bridge to the PowerShell helper
 tools/applications.py         apps, music, volume, folders, websites, windows, keyboard, power
 tools/foreground.py           which window is in front (keystroke safety)
+voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
+voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
+voice/endpointing.py          when you start and stop talking
+voice/speech_to_text.py       faster-whisper, with a filter for invented words
+voice/text_to_speech.py       Piper
+voice/voice_loop.py           wake -> listen -> think -> speak, follow-ups, interrupts, spoken yes/no
+scripts/download_models.py    fetch the voice models
 tests/                        unit tests + live tests (-m live)
 legacy_web/             the previous Chrome/PowerShell Jarvis (still the installed one)
 docs/                   assessment and plan

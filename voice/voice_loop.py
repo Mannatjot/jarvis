@@ -1,0 +1,240 @@
+"""The voice assistant: wake word -> listen -> think -> speak -> follow-up.
+
+States (shown to the user as the indicator):
+  idle       only the wake word model runs (about 2 % of one CPU core)
+  listening  recording until you stop talking (Silero VAD)
+  thinking   Whisper, then the router or Qwen and tools
+  speaking   Piper voice
+
+Interruptions: saying "Hey Jarvis" while JARVIS is thinking cancels the request;
+while it is speaking it stops talking. Either way it listens again straight away.
+
+After answering, it listens for a follow-up for a few seconds without the wake
+word. Silence, "thanks", "never mind" etc. end the conversation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from enum import Enum
+from typing import Any
+
+from config.settings import VoiceSettings
+from core.router import normalize
+from security.gui_confirm import ask_yes_no
+from voice.audio_manager import DONE_TONE, LISTEN_TONE
+from voice.endpointing import Endpointer
+from voice.speech_to_text import Transcript
+
+log = logging.getLogger(__name__)
+
+
+class State(str, Enum):
+    IDLE = "idle"
+    LISTENING = "listening"
+    THINKING = "thinking"
+    SPEAKING = "speaking"
+
+
+_DISMISS = {"thanks", "thank you", "thanks a lot", "that's all", "that is all", "never mind", "nevermind",
+            "nothing", "no thanks", "no thank you", "cancel", "shut up", "be quiet", "quiet", "goodbye", "bye",
+            "ok thanks", "okay thanks", "that's it", "all good", "no", "nope"}
+_YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|affirmative|go ahead|do it|please do|ok|okay|correct)\b")
+_NO = re.compile(r"\b(no|nope|nah|don't|do not|cancel|stop|never ?mind|negative|wait|not)\b")
+
+
+def yes_or_no(text: str) -> bool | None:
+    """'Yes please' -> True, 'no, wait' -> False, anything unclear -> None. 'No' wins over 'yes'."""
+    s = normalize(text)
+    if _NO.search(s):
+        return False
+    if _YES.search(s):
+        return True
+    return None
+
+
+def is_dismissal(text: str, after_interrupt: bool) -> bool:
+    s = normalize(text).strip(" ,")
+    return s in _DISMISS or (after_interrupt and s in {"stop", "stop it", "stop talking", "enough"})
+
+
+Handler = Callable[[str], Awaitable[str]]
+StateSink = Callable[[State, str], None]
+
+
+class VoiceAssistant:
+    def __init__(self, cfg: VoiceSettings, mic, speaker, cue_speaker, wake, vad, stt, tts, handle: Handler,
+                 *, on_state: StateSink = lambda s, d: None):
+        self.cfg = cfg
+        self.mic, self.speaker, self.cue_speaker = mic, speaker, cue_speaker
+        self.wake, self.vad, self.stt, self.tts = wake, vad, stt, tts
+        self.handle = handle
+        self.on_state = on_state
+        self.state = State.IDLE
+        self.mic_lock = asyncio.Lock()      # the approver borrows the microphone mid-request
+        self._announcements: asyncio.Queue[str] = asyncio.Queue()
+        self.conversations = 0
+
+    # ------------------------------------------------------------------ public
+
+    def announce(self, text: str) -> None:
+        """Say something when idle (timers, reminders)."""
+        self._announcements.put_nowait(text)
+
+    async def run(self, max_conversations: int | None = None) -> None:
+        self._set(State.IDLE)
+        self.wake.reset()
+        while max_conversations is None or self.conversations < max_conversations:
+            while not self._announcements.empty():
+                await self.say(self._announcements.get_nowait(), watch=True)
+                self._back_to_idle()
+            chunk = await self.mic.read()
+            if self.wake.score(chunk) >= self.cfg.wake_threshold:
+                self.conversations += 1
+                log.info("wake word")
+                try:
+                    await self.conversation()
+                finally:
+                    self._back_to_idle()
+
+    # ------------------------------------------------------------------ steps
+
+    async def conversation(self) -> None:
+        self._cue(LISTEN_TONE)
+        follow_up = after_interrupt = retried = False
+        while True:
+            heard = await self.listen(self.cfg.follow_up if follow_up else self.cfg.listen_timeout)
+            if heard is None:                                  # nobody spoke
+                return
+            if not heard.confident or not heard.text:
+                if follow_up:
+                    return                                     # probably background noise
+                if retried:
+                    await self.say("Sorry, I didn't catch that.", watch=False)
+                    return
+                retried = True
+                await self.say("Sorry, say that again?", watch=False)
+                continue
+            if is_dismissal(heard.text, after_interrupt):
+                if normalize(heard.text).startswith("thank"):
+                    await self.say("You're welcome.", watch=False)
+                else:
+                    self._cue(DONE_TONE)
+                return
+            reply, barged = await self._race(self.handle(heard.text), State.THINKING, heard.text)
+            if barged:                                         # "Hey Jarvis" while thinking: cancelled
+                self._cue(LISTEN_TONE)
+                follow_up, after_interrupt, retried = False, True, False
+                continue
+            barged = await self.say(reply or "Done.", watch=True)
+            if barged:
+                self._cue(LISTEN_TONE)
+            follow_up, after_interrupt, retried = not barged, barged, False
+
+    async def listen(self, timeout: float) -> Transcript | None:
+        self._set(State.LISTENING)
+        ep = Endpointer(timeout, self.cfg.end_silence, self.cfg.max_utterance)
+        self.vad.reset()
+        while ep.state in ("waiting", "speech"):
+            chunk = await self.mic.read()
+            ep.feed(chunk, self.vad.prob(chunk))
+        if ep.state == "timeout":
+            return None
+        self._set(State.THINKING, "recognising speech")
+        return await asyncio.to_thread(self.stt.transcribe, ep.audio())
+
+    async def say(self, text: str, *, watch: bool) -> bool:
+        """Speak. With watch=True, 'Hey Jarvis' stops it; returns True if it was interrupted."""
+        if not text:
+            return False
+        audio = await asyncio.to_thread(self.tts.synthesize, text)
+        if watch:
+            _, barged = await self._race(self.speaker.play(audio, self.tts.rate), State.SPEAKING, text)
+        else:
+            self._set(State.SPEAKING, text)
+            await self.speaker.play(audio, self.tts.rate)
+            barged = False
+        self.mic.drain()                                       # drop JARVIS's own voice from the mic buffer
+        return barged
+
+    # ------------------------------------------------------------------ helpers
+
+    async def _race(self, work: Awaitable[Any], state: State, detail: str) -> tuple[Any, bool]:
+        """Run `work` while listening for the wake word. Returns (result, interrupted)."""
+        self._set(state, detail)
+        task = asyncio.ensure_future(work)
+        watcher = asyncio.ensure_future(self._wait_for_wake())
+        try:
+            done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        except BaseException:
+            task.cancel()
+            watcher.cancel()
+            raise
+        if task in done:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+            return task.result(), False
+        log.info("interrupted while %s", state.value)
+        self.speaker.stop()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+        return None, True
+
+    async def _wait_for_wake(self) -> None:
+        self.wake.reset()
+        while True:
+            async with self.mic_lock:
+                chunk = await self.mic.read()
+            if self.wake.score(chunk) >= self.cfg.wake_threshold_busy:
+                self.wake.reset()
+                return
+
+    def _cue(self, sound) -> None:
+        if self.cfg.earcons and self.cue_speaker is not None:
+            asyncio.ensure_future(self.cue_speaker.play(sound, 22050))
+
+    def _back_to_idle(self) -> None:
+        self.wake.reset()
+        self.mic.drain()
+        self._set(State.IDLE)
+
+    def _set(self, state: State, detail: str = "") -> None:
+        self.state = state
+        self.on_state(state, detail)
+
+
+class VoiceApprover:
+    """Asks for approvals by voice (CONFIRM) or with the on-screen dialog (MANUAL)."""
+
+    def __init__(self, assistant: VoiceAssistant | None = None, gui_timeout: int = 60):
+        self.assistant = assistant
+        self.gui_timeout = gui_timeout
+
+    async def confirm(self, question: str) -> bool:
+        a = self.assistant
+        if a is None:
+            return False
+        async with a.mic_lock:
+            try:
+                for prompt in (f"{question} Say yes or no.", "Sorry, was that a yes or a no?"):
+                    await a.say(prompt, watch=False)
+                    heard = await a.listen(6.0)
+                    if heard is None:
+                        return False
+                    answer = yes_or_no(heard.text) if heard.confident else None
+                    if answer is not None:
+                        return answer
+                return False
+            finally:
+                a._set(State.THINKING, "")
+
+    async def confirm_gui(self, title: str, message: str) -> bool:
+        if self.assistant is not None:
+            await self.assistant.say("Please confirm that in the window on your screen.", watch=False)
+        return await asyncio.to_thread(ask_yes_no, title, message, self.gui_timeout)

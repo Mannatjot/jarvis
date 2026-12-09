@@ -23,3 +23,16 @@ install_dir = "~/Jarvis"   # the installed old Jarvis; its helper does the Windo
 port = 8765
 timeout = 20.0
 start_if_missing = true    # start the helper hidden if the old Jarvis isn't running
+
+[voice]
+wake_model = "hey_jarvis_v0.1"   # say "Hey Jarvis"
+wake_threshold = 0.5             # lower = triggers more easily (and falsely)
+whisper_model = "small"          # "base" is about 3x faster, a little less accurate
+whisper_language = "en"          # "" to auto-detect (e.g. Hindi), slower
+whisper_threads = 4
+tts_voice = "en/en_GB/alan/medium/en_GB-alan-medium.onnx"
+tts_speed = 1.0
+listen_timeout = 6.0             # seconds to start talking after "Hey Jarvis"
+follow_up = 5.0                  # seconds to keep listening for a follow-up, without the wake word
+end_silence = 0.8                # this much silence ends your sentence
+earcons = true
