@@ -1,0 +1,15 @@
+# JARVIS default settings. Put personal overrides in config/local_settings.toml
+# (same layout, only the keys you want to change). That file is not committed.
+
+[ollama]
+url = "http://127.0.0.1:11434"   # must stay on this PC unless allow_remote = true
+model = "qwen2.5:7b"
+num_ctx = 4096                   # context window; bigger costs VRAM (6 GB card)
+temperature = 0.3
+keep_alive = "10m"               # how long Ollama keeps the model in VRAM after a reply
+connect_timeout = 3.0            # seconds
+read_timeout = 120.0             # seconds; a cold model load takes ~15 s
+allow_remote = false
+
+[assistant]
+name = "JARVIS"

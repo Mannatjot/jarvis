@@ -1,0 +1,9 @@
+[project]
+name = "jarvis"
+version = "0.2.0"
+description = "Local voice assistant for Windows: Ollama + Qwen, with a controlled tool layer"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: needs the real local Ollama server and model"]

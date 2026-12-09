@@ -1,0 +1,4 @@
+# Phase 2: core + Ollama client
+httpx>=0.27
+pydantic>=2.7
+pytest>=8
