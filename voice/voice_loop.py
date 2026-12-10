@@ -85,7 +85,8 @@ StateSink = Callable[[State, str], None]
 
 class VoiceAssistant:
     def __init__(self, cfg: VoiceSettings, mic, speaker, cue_speaker, wake, vad, stt, tts, handle: Handler,
-                 *, on_state: StateSink = lambda s, d: None):
+                 *, on_state: StateSink = lambda s, d: None,
+                 mic_factory: Callable[[], contextlib.AbstractAsyncContextManager] | None = None):
         self.cfg = cfg
         self.mic, self.speaker, self.cue_speaker = mic, speaker, cue_speaker
         self.wake, self.vad, self.stt, self.tts = wake, vad, stt, tts
@@ -95,37 +96,87 @@ class VoiceAssistant:
         self.mic_lock = asyncio.Lock()      # the approver borrows the microphone mid-request
         self._announcements: asyncio.Queue[str] = asyncio.Queue()
         self.conversations = 0
+        # The floating orb: summon without the wake word, and the wake word switched off. With a
+        # mic_factory the microphone is opened only while it's needed (all the time with the wake
+        # word on; just for the conversation with it off).
+        self.wake_enabled = cfg.wake_enabled
+        self.mic_factory = mic_factory
+        self._mic_cm: contextlib.AbstractAsyncContextManager | None = None
+        self._summoned = False
+        self._poke = asyncio.Event()        # summon, announce or a wake-word switch while waiting with the mic off
 
     # ------------------------------------------------------------------ public
 
     def announce(self, text: str) -> None:
         """Say something when idle (timers, reminders)."""
         self._announcements.put_nowait(text)
+        self._poke.set()
+
+    def summon(self) -> None:
+        """Start a conversation as if the wake word had been heard (tray click, hotkey). Call on the loop."""
+        self._summoned = True
+        self._poke.set()
+
+    def set_wake(self, enabled: bool) -> None:
+        """Switch the wake word on or off while running. Call on the loop."""
+        self.wake_enabled = enabled
+        self._poke.set()
 
     async def run(self, max_conversations: int | None = None) -> None:
         self._set(State.IDLE)
         self.wake.reset()
         recent: deque[np.ndarray] = deque(maxlen=_RECENT_CHUNKS)
-        while max_conversations is None or self.conversations < max_conversations:
-            while not self._announcements.empty():
-                await self.say(self._announcements.get_nowait(), watch=True)
-                self._back_to_idle()
+        try:
+            while max_conversations is None or self.conversations < max_conversations:
+                while not self._announcements.empty():
+                    await self._open_mic()           # it listens for "Hey Jarvis" to stop the announcement
+                    await self.say(self._announcements.get_nowait(), watch=True)
+                    self._back_to_idle()
+                    recent.clear()
+                if not self.wake_enabled:
+                    await self._close_mic()
+                    if not self._summoned:
+                        self._poke.clear()
+                        if self._announcements.empty() and not self._summoned and not self.wake_enabled:
+                            await self._poke.wait()
+                        continue
+                else:
+                    await self._open_mic()
+                    if not self._summoned:
+                        chunk = await self.mic.read()
+                        recent.append(chunk)
+                        if not self._summoned:
+                            score = self.wake.score(chunk)
+                            if score < self.cfg.wake_threshold:
+                                if not (self.cfg.wake_confirm and score >= self.cfg.wake_confirm):
+                                    continue
+                                if not await self._maybe_wake(recent):
+                                    continue
+                            log.info("wake word (%.2f)", score)
+                summoned, self._summoned = self._summoned, False
+                if summoned:
+                    log.info("summoned")
+                    await self._open_mic()
+                    self.mic.drain()                 # nothing said before the summon counts
+                self.conversations += 1
                 recent.clear()
-            chunk = await self.mic.read()
-            recent.append(chunk)
-            score = self.wake.score(chunk)
-            if score < self.cfg.wake_threshold:
-                if not (self.cfg.wake_confirm and score >= self.cfg.wake_confirm):
-                    continue
-                if not await self._maybe_wake(recent):
-                    continue
-            self.conversations += 1
-            log.info("wake word (%.2f)", score)
-            recent.clear()
-            try:
-                await self.conversation()
-            finally:
-                self._back_to_idle()
+                try:
+                    await self.conversation()
+                finally:
+                    self._back_to_idle()
+        finally:
+            await self._close_mic()
+
+    async def _open_mic(self) -> None:
+        if self.mic_factory is not None and self._mic_cm is None:
+            cm = self.mic_factory()
+            self.mic = await cm.__aenter__()
+            self._mic_cm = cm
+
+    async def _close_mic(self) -> None:
+        if self.mic_factory is not None and self._mic_cm is not None:
+            cm, self._mic_cm = self._mic_cm, None
+            await cm.__aexit__(None, None, None)
 
     async def _maybe_wake(self, recent: deque) -> bool:
         """A score between wake_confirm and wake_threshold: maybe 'Hey Jarvis', maybe 'Hey Travis'.
@@ -211,6 +262,8 @@ class VoiceAssistant:
     async def _race(self, work: Awaitable[Any], state: State, detail: str) -> tuple[Any, bool]:
         """Run `work` while listening for the wake word. Returns (result, interrupted)."""
         self._set(state, detail)
+        if not self.wake_enabled:                   # wake word off: no wake model at all (the orb's Stop works)
+            return await work, False
         task = asyncio.ensure_future(work)
         watcher = asyncio.ensure_future(self._wait_for_wake())
         try:

@@ -8,6 +8,7 @@ be stopped mid-sentence (barge-in).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import logging
 import threading
 
@@ -62,14 +63,24 @@ class Microphone:
             self._q.get_nowait()
 
 
+def _level(block: np.ndarray) -> float:
+    """How loud a block of int16 audio is, 0..1 (RMS / 8000): drives the orb's speaking animation."""
+    if block.size == 0:
+        return 0.0
+    rms = float(np.sqrt(np.mean(block.astype(np.float32) ** 2)))
+    return min(1.0, rms / 8000.0)
+
+
 class Speaker:
-    def __init__(self, device: str | int | None = None):
+    def __init__(self, device: str | int | None = None, on_level: Callable[[float], None] | None = None):
         self.device = device
+        self.on_level = on_level          # called from the audio thread with each block's level
         self._stop = threading.Event()
         self.playing = False
 
-    async def play(self, audio: np.ndarray, rate: int) -> bool:
+    async def play(self, audio: np.ndarray, rate: int, on_level: Callable[[float], None] | None = None) -> bool:
         """Play to the end (True) or until stop() is called (False)."""
+        on_level = on_level or self.on_level
         import sounddevice as sd
         if audio.size == 0:
             return True
@@ -87,6 +98,8 @@ class Speaker:
             outdata[:len(chunk), 0] = chunk
             outdata[len(chunk):] = 0
             pos += frames
+            if on_level is not None:
+                on_level(_level(chunk))
             if pos >= len(audio):
                 raise sd.CallbackStop
 
@@ -101,6 +114,8 @@ class Speaker:
                 await done.wait()
         finally:
             self.playing = False
+            if on_level is not None:
+                on_level(0.0)
         return not self._stop.is_set()
 
     def stop(self) -> None:

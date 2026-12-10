@@ -164,23 +164,17 @@ _STATE_TEXT = {"idle": "Waiting for \"Hey Jarvis\"", "listening": "Listening..."
 
 async def cmd_voice(settings: Settings) -> int:
     from voice.audio_manager import Microphone, Speaker
-    from voice.speech_to_text import SpeechToText
-    from voice.text_to_speech import TextToSpeech
+    from voice.stack import load_voice
     from voice.voice_loop import VoiceApprover, VoiceAssistant
-    from voice.wake_word import VoiceActivity, WakeWord
 
-    vs, models = settings.voice, settings.paths.models
+    vs = settings.voice
     print("Loading voice models...", flush=True)
     try:
-        wake = WakeWord(models / "openwakeword", vs.wake_model)
-        vad = VoiceActivity(models / "openwakeword")
-        tts = TextToSpeech(models / "piper" / vs.tts_voice, vs.tts_speed)
-        stt = SpeechToText(vs.whisper_model, models / "whisper", language=vs.whisper_language,
-                           threads=vs.whisper_threads, beam_size=vs.whisper_beam_size)
-        await asyncio.gather(asyncio.to_thread(tts.load), asyncio.to_thread(stt.load))
+        voice = await load_voice(settings)
     except FileNotFoundError as e:
         print(f"A voice model is missing: {e}")
         return 1
+    wake, vad, stt, tts = voice.wake, voice.vad, voice.stt, voice.tts
 
     holder: dict = {}
 
