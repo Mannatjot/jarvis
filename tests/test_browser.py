@@ -365,3 +365,11 @@ async def test_nothing_matching_anywhere_is_said_plainly(tmp_path):
     reg, _, _ = make(tmp_path, browser=Nothing())
     r = await reg.execute("browser_search", {"query": "zxqv flurble"}, "llm")
     assert not r.ok and "can't answer that reliably" in r.message
+
+
+@pytest.mark.anyio
+async def test_after_a_prefetched_search_the_model_gets_no_tools(tmp_path):
+    reg, b, _ = make(tmp_path)
+    llm = FakeLLM(text_reply("Canberra."))
+    await Agent(llm, reg, Conversation()).handle("capital of australia?", ("browser_search", {"query": "capital"}))
+    assert all(req["tools"] is None for req in llm.requests)

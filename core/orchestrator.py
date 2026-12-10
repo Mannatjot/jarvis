@@ -29,6 +29,7 @@ from tools.browser_backend import BrowserBackend
 from tools.desktop import build_desktop_tools
 from tools.desktop_backend import DesktopBackend
 from tools.pc_helper import PcHelper
+from tools.web_search import SearxClient
 
 log = logging.getLogger(__name__)
 
@@ -59,8 +60,10 @@ class Orchestrator:
         self.browser = browser or BrowserBackend(           # Chrome starts on first use, not here
             bs.profile_path(settings.paths.root), bs.downloads_path(), browser=bs.browser, executable=bs.executable,
             headless=not bs.show_window, nav_timeout=bs.nav_timeout)
+        ss = settings.search
+        self.searx = SearxClient(ss.url, timeout=ss.timeout) if ss.engine == "searxng" else None
         self.registry.register_all(build_browser_tools(self.browser, max_chars=bs.max_read_chars,
-                                                       allow_local=bs.allow_local_pages))
+                                                       allow_local=bs.allow_local_pages, searx=self.searx))
         self.registry.register_all(build_timer_tools(self.timers))
         self.notify = notify
         ns = settings.n8n
@@ -163,5 +166,7 @@ class Orchestrator:
             self.inbox = None
         if self.n8n is not None:
             await self.n8n.aclose()
+        if self.searx is not None:
+            await self.searx.aclose()
         await self.helper.aclose()
         await self.llm.aclose()

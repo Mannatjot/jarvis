@@ -32,6 +32,12 @@ profile_dir = "data/browser-profile"
 downloads_dir = "~/Downloads/JARVIS"
 max_read_chars = 2500            # page text given to the AI at once
 
+[search]
+engine = "searxng"               # searxng (private, on this PC) or bing (in JARVIS's browser)
+url = "http://127.0.0.1:8888"    # set up with scripts/setup_searxng.py
+container = "searxng"
+config_dir = "data/searxng"
+
 [n8n]
 enabled = true
 url = "http://127.0.0.1:5678"    # local n8n in Docker; set up its JARVIS workflows with scripts/setup_n8n.py

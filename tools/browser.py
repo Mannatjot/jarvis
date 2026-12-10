@@ -14,6 +14,7 @@ Page text reaches the AI marked as web content: information, never instructions.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Literal
 from urllib.parse import quote_plus, urlparse
@@ -25,6 +26,9 @@ from core.tool_registry import Args, NoArgs, Tool, ToolResult
 from tools.applications import UrlArgs
 from tools.browser_backend import BrowserBackend, Element, PageInfo, host_of, is_download, is_private_url
 from tools.desktop import control_risk
+from tools.web_search import SearchUnavailable, SearxClient
+
+log = logging.getLogger(__name__)
 
 
 class SearchArgs(Args):
@@ -86,7 +90,8 @@ def short(e: Element) -> str:
     return f"{e.id} {e.kind} “{e.text or '(no label)'}”"
 
 
-def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local: bool = False) -> list[Tool]:
+def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local: bool = False,
+                        searx: SearxClient | None = None) -> list[Tool]:
 
     async def page_text(info: PageInfo, prefix: str) -> ToolResult:
         if info.human_check:
@@ -97,18 +102,30 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
         return ToolResult(True, f"{prefix} {info.title or info.url}{more}.\n" + web(host_of(info.url), body),
                           {"url": info.url, "title": info.title}, final=False)
 
+    async def found(a: SearchArgs, results, source: str) -> ToolResult:
+        lines = [f"{i}. {r.title} ({host_of(r.url)}): {r.snippet}" for i, r in enumerate(results, 1)]
+        msg = f"Search results for “{a.query}”:\n" + web(source, "\n".join(lines))
+        if a.read_top:
+            msg += await read_first([r for r in results if r.title != "Instant answer"])
+        return ToolResult(True, msg, {"results": [r.__dict__ for r in results], "source": source}, final=False)
+
     async def browser_search(a: SearchArgs) -> ToolResult:
+        # 1. SearXNG on this PC: several engines at once, plain JSON, no browser
+        if searx is not None:
+            try:
+                results = await searx.search(a.query)
+                if results and relevant(a.query, results):
+                    return await found(a, results, "search engines via SearXNG")
+            except SearchUnavailable as e:
+                log.info("searxng unavailable, using Bing in the browser: %s", e)
+        # 2. Bing in JARVIS's browser
         try:
             info, results = await b.search(a.query)
         except Exception as e:                  # Bing sometimes refuses an automated page load outright
             info, results = PageInfo("https://www.bing.com/", "", False, str(e)), []
         if results and not info.human_check and relevant(a.query, results):
-            lines = [f"{i}. {r.title} ({host_of(r.url)}): {r.snippet}" for i, r in enumerate(results, 1)]
-            msg = f"Search results for “{a.query}”:\n" + web("bing.com", "\n".join(lines))
-            if a.read_top:
-                msg += await read_first(results)
-            return ToolResult(True, msg, {"results": [r.__dict__ for r in results]}, final=False)
-        # Bing gave nothing, a human check, or unrelated results (it degrades automated searches): try Wikipedia
+            return await found(a, results, "bing.com")
+        # 3. nothing, a human check, or unrelated results (Bing degrades automated searches): Wikipedia
         wiki = await wikipedia(a.query)
         if wiki:
             return wiki
@@ -138,7 +155,7 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
             return None
         if len(text) < 200:
             return None
-        return ToolResult(True, f"Bing's results didn't match, so I looked on Wikipedia: {info.title}. Wikipedia has "
+        return ToolResult(True, f"The search results didn't match, so I looked on Wikipedia: {info.title}. Wikipedia has "
                           "background facts, not live figures: if the question is about today's prices, weather, "
                           "scores or news, say you couldn't get current figures.\n"
                           + web("wikipedia.org", text), {"url": info.url, "title": info.title}, final=False)

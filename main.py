@@ -63,9 +63,23 @@ async def cmd_check(settings: Settings) -> int:
             size, vram = m.get("size") or 0, m.get("size_vram") or 0
             if size:
                 print(f"{m.get('name')}: {size / 2**30:.1f} GB in memory, {100 * vram / size:.0f}% on the GPU")
+    if settings.search.engine == "searxng":
+        await check_search(settings)
     if settings.n8n.enabled:
         await check_n8n(settings)
     return 0
+
+
+async def check_search(settings: Settings) -> None:
+    from tools.web_search import SearchUnavailable, SearxClient
+    client = SearxClient(settings.search.url)
+    try:
+        results = await client.search("capital of australia")
+        print(f"Search (SearXNG): {len(results)} results, first: {results[0].title if results else 'none'}")
+    except SearchUnavailable as e:
+        print(f"Search: {e}. Web search falls back to Bing; set up SearXNG with scripts/setup_searxng.py.")
+    finally:
+        await client.aclose()
 
 
 async def check_n8n(settings: Settings) -> None:

@@ -85,7 +85,7 @@ Safety, checked live on what a click would really hit:
 
 JARVIS has its own browser window: your installed **Brave** (Chrome or Edge if Brave is missing), driven by Playwright with a separate profile in `data/browser-profile`. Your own Brave profile, logins and history are never touched. Pages are handled through their HTML (link text, labels, buttons), not screen positions.
 
-Try: `what's the weather in Delhi`, `who won the match last night`, `look up the price of bitcoin`, `open wikipedia.org/wiki/Canberra in your browser and summarise it`. Questions that need fresh facts (weather, news, prices, scores, "latest", "today" ...) are searched on Bing first, and the top result is read, so Qwen answers from what's on the page and says where it came from. That takes 5 to 15 seconds. `search for X` and `X on youtube` still just open the results in your own browser.
+Try: `what's the weather in Delhi`, `who won the match last night`, `look up the price of bitcoin`, `open wikipedia.org/wiki/Canberra in your browser and summarise it`. Questions that need fresh facts (weather, news, prices, scores, "latest", "today" ...) are searched first and the top result is read, so Qwen answers from what's on the page and says where it came from. That takes 5 to 15 seconds. `search for X` and `X on youtube` still just open the results in your own browser.
 
 | What | Rule |
 |---|---|
@@ -100,7 +100,15 @@ Try: `what's the weather in Delhi`, `who won the match last night`, `look up the
 
 Settings are under `[browser]`: which browser, `show_window`, the profile and downloads folders.
 
-Bing gives poor results to automated searches at times (answers to a different question). When a key word of your question is in none of the results, JARVIS ignores them and looks on Wikipedia instead, which allows automated reading but has no live figures. If neither matches, it says it couldn't find a reliable answer. It never tries to get around a site's bot checks.
+### Web search
+
+Searches go, in order, to:
+
+1. **SearXNG**, a private search engine running in Docker on this PC (127.0.0.1:8888 only). It asks several search engines at once and returns plain results in about a second, with no browser. Set it up once with `.\.venv\Scripts\python.exe scripts\setup_searxng.py`. Its settings and secret key are in `data\searxng` (git-ignored), and it starts with Docker.
+2. **Bing** in JARVIS's browser, if SearXNG isn't running. Bing gives poor results to repeated automated searches (answers to a different question).
+3. **Wikipedia**, which allows automated reading but has no live figures.
+
+Results where a key word of your question appears nowhere are treated as unrelated and skipped. If nothing matches, JARVIS says it couldn't find a reliable answer. It never tries to get around a site's bot checks. After a search it has run itself, Qwen gets no tools, only the results: offered tools, it made stray calls (a download, typing into the page) instead of answering. Choose the engine under `[search]`.
 
 ## n8n
 
@@ -184,10 +192,13 @@ tools/desktop.py              desktop tools and their live safety checks
 tools/desktop_backend.py      UI Automation (pywinauto) and mouse (PyAutoGUI) on one worker thread
 tools/browser.py              browser tools and their live safety checks
 tools/browser_backend.py      Playwright driving Brave/Chrome with JARVIS's own profile
+tools/web_search.py           SearXNG client (JARVIS's private search engine)
 integrations/n8n.py           n8n client, workflow catalogue, run_workflow/list_workflows, token
 integrations/inbox.py         the 127.0.0.1 server n8n sends notifications to
 integrations/workflows/       sample n8n workflows and catalog.toml
 scripts/setup_n8n.py          load the token and workflows into n8n
+scripts/setup_searxng.py      start SearXNG in Docker on 127.0.0.1:8888
+integrations/searxng/         SearXNG settings template
 core/emergency_stop.py        the global stop hotkey
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
 voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
@@ -208,5 +219,6 @@ docs/                   assessment and plan
 
 - 11434: Ollama
 - 8765: the old Jarvis PC helper, which refuses non-loopback requests
+- 8888: SearXNG in Docker (`-p 127.0.0.1:8888:8080`, restart unless-stopped)
 - 8766: JARVIS's inbox for n8n notifications (while `chat` or `voice` runs)
 - 5678: n8n in Docker (`-p 127.0.0.1:5678:5678`, volume `n8n_data`, restart unless-stopped)

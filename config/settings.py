@@ -114,6 +114,29 @@ class N8nSettings(_Strict):
         return p if p.is_absolute() else root / p
 
 
+class SearchSettings(_Strict):
+    engine: Literal["searxng", "bing"] = "searxng"   # searxng: private, on this PC; Bing in the browser is the fallback
+    url: str = "http://127.0.0.1:8888"
+    container: str = "searxng"
+    config_dir: str = "data/searxng"         # settings.yml with its secret key; never committed
+    timeout: float = Field(12.0, gt=0)
+    allow_remote: bool = False
+
+    @model_validator(mode="after")
+    def _local_only(self) -> "SearchSettings":
+        parsed = urlparse(self.url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"search.url {self.url!r} is not an http(s) address")
+        if parsed.hostname not in LOCAL_HOSTS and not self.allow_remote:
+            raise ValueError(f"search.url points to {parsed.hostname!r}, which is not this PC. "
+                             "Set search.allow_remote = true only if you really mean it.")
+        return self
+
+    def config_path(self, root: Path) -> Path:
+        p = Path(self.config_dir).expanduser()
+        return p if p.is_absolute() else root / p
+
+
 class BrowserSettings(_Strict):
     browser: Literal["brave", "chrome", "edge", "chromium"] = "brave"   # falls back to Chrome if not installed
     executable: str = ""                     # full path to the browser, if it isn't found automatically
@@ -147,6 +170,7 @@ class Settings(_Strict):
     voice: VoiceSettings = VoiceSettings()
     desktop: DesktopSettings = DesktopSettings()
     browser: BrowserSettings = BrowserSettings()
+    search: SearchSettings = SearchSettings()
     n8n: N8nSettings = N8nSettings()
     paths: Paths = Paths()
 

@@ -1,0 +1,30 @@
+# SearXNG for JARVIS: a private search engine on this PC (127.0.0.1:8888), used by JARVIS's web
+# search. scripts/setup_searxng.py copies this to data/searxng/settings.yml with a random
+# secret key (that copy is git-ignored) and starts the container.
+use_default_settings: true
+
+general:
+  instance_name: "JARVIS search"
+  enable_metrics: false
+
+search:
+  safe_search: 1                 # moderate
+  autocomplete: ""
+  default_lang: "en"
+  formats:
+    - html
+    - json                       # JARVIS reads results as JSON
+
+server:
+  secret_key: "__SECRET_KEY__"
+  limiter: false                 # only this PC can reach it (published on 127.0.0.1)
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+ui:
+  default_theme: simple
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0

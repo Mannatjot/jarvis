@@ -43,7 +43,9 @@ class Agent:
         (used for web questions, so the answer comes from real search results)."""
         conv = self.conversation
         conv.start_turn(text)
-        tools = self.registry.llm_schemas()
+        # After a prefetched web search the model only has to answer from what was read. Offered tools
+        # there, qwen2.5:7b made stray calls (downloads, typing into the page) instead of answering.
+        tools = None if first_call else self.registry.llm_schemas()
         results: list[ToolResult] = []
         try:
             if first_call:
