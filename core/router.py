@@ -46,6 +46,7 @@ def normalize(text: str) -> str:
     s = _POLITE.sub(" ", s.lower())
     s = re.sub(r"[?!.]+$", "", s)
     s = s.replace("’", "'")
+    s = re.sub(r"^(\w+), ", r"\1 ", s.strip(" ,"))     # Whisper writes "Open, Spotify." for "open Spotify"
     return re.sub(r"\s+", " ", s).strip(" ,")
 
 
@@ -544,7 +545,8 @@ def _clause(s: str, original: str) -> Plan | None:
 
     # music: pause / play / skip / what's playing
     if re.fullmatch(r"pause|stop|pause (the |this )?(music|song|track|spotify|video|it|playback)|"
-                    r"stop (the )?(music|song|songs|track|playback|playing|spotify|video|it)|turn off (the )?music", s):
+                    r"stop (the )?(music|song|songs|track|playback|playing|spotify|video|it)|"
+                    r"stop playing (the |this |my )?(music|song|songs|track|video|spotify)|turn off (the )?music", s):
         return _one("media_control", action="pause")
     if re.fullmatch(r"resume|unpause|continue|continue playing|play|play (the |some |my )?(music|songs|song|track|spotify|video|it)|"
                     r"resume (the )?(music|song|track|spotify|video|it|playback)|turn on (the )?music|start (the )?music", s):

@@ -59,6 +59,12 @@ def test_normalize():
     ("copy that", [("press_keys", {"keys": "control c"})]),
     ("press enter", [("press_keys", {"keys": "enter"})]),
     ("close notepad", [("close_app", {"name": "notepad"})]),
+    # Whisper puts a comma after the verb; these went to Qwen, which OPENED Spotify for "close, Spotify"
+    ("Open, Spotify.", [("open_app", {"name": "spotify"})]),
+    ("close, Spotify.", [("close_app", {"name": "spotify"})]),
+    ("Stop playing song.", [("media_control", {"action": "pause"})]),
+    ("stop playing the music", [("media_control", {"action": "pause"})]),
+    ("stop playing this song", [("media_control", {"action": "pause"})]),
     ("lock my pc", [("lock_pc", {})]),
     ("shut down the computer", [("power", {"action": "shutdown"})]),
     ("restart", [("power", {"action": "restart"})]),
