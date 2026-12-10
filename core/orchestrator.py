@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -16,11 +17,12 @@ from config.settings import Settings
 from core.agent import Agent, EventSink
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient
-from core.router import Router, info_request, mail_summary_request, web_question
+from core.router import Router, history_request, info_request, mail_summary_request, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer
 from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, load_catalog, load_token
+from memory.database import MemoryStore
 from security.audit_logger import AuditLogger
 from security.permission_manager import Approver, PermissionManager
 from tools.applications import build_tools
@@ -28,6 +30,7 @@ from tools.browser import build_browser_tools
 from tools.browser_backend import BrowserBackend
 from tools.desktop import build_desktop_tools
 from tools.desktop_backend import DesktopBackend
+from tools.memory_tools import build_memory_tools
 from tools.pc_helper import PcHelper
 from tools.web_search import SearxClient
 
@@ -75,9 +78,20 @@ class Orchestrator:
             catalog = load_catalog()
             self.registry.register_all(build_n8n_tools(self.n8n, catalog))
             add_workflow_aliases(self.registry, catalog)
+        ms = settings.memory
+        self.memory: MemoryStore | None = None
+        if ms.enabled:
+            self.memory = MemoryStore(ms.path(settings.paths.root, settings.paths.data))
+            self.registry.register_all(build_memory_tools(
+                self.memory, self._open_target, page_now=lambda: self.browser.current_url if self.browser.started else ""))
+        self._turn_tools: list[str] = []
+        self._turn_saved: list[str] = []      # tools that ran and succeeded this turn
+        self.registry.on_executed = self._executed
         self.llm = llm or OllamaClient(settings.ollama)
-        self.router = Router(self.registry)
-        self.agent = Agent(self.llm, self.registry, Conversation(settings.agent.history_turns),
+        mem = self.memory
+        self.router = Router(self.registry, is_place=(lambda n: mem.place(n) is not None) if mem else None)
+        note = (lambda: mem.prompt_note(ms.prompt_chars)) if mem and ms.prompt_chars else None
+        self.agent = Agent(self.llm, self.registry, Conversation(settings.agent.history_turns, max_chars=7000, note=note),   # rules + 64 tools take ~5300 of 8192 tokens
                            max_rounds=settings.agent.max_rounds,
                            on_event=on_event or (lambda kind, data: None))
         self._lock = asyncio.Lock()
@@ -97,6 +111,28 @@ class Orchestrator:
             return
         self.inbox = inbox
 
+    async def _open_target(self, kind: str, target: str):
+        """Opens a saved place through the normal tools, with their checks (a program -> approval)."""
+        if kind == "website":
+            return await self.registry.execute("open_website", {"url": target}, "user")
+        return await self.registry.execute("open_path", {"path": target}, "user")
+
+    def _executed(self, name: str, args: dict, result) -> None:
+        """After each tool that ran: note it for the conversation log, and count apps and folders opened."""
+        self._turn_tools.append(name)
+        if result.ok:
+            self._turn_saved.append(name)
+        if not (self.memory and result.ok):
+            return
+        if name == "open_app":
+            self.memory.note_use("app", str(args.get("name", "")))
+        elif name == "open_folder":
+            self.memory.note_use("folder", str(args.get("name", "")))
+        elif name == "open_path":
+            self.memory.note_use("folder", str(args.get("path", "")))
+        elif name == "open_website":
+            self.memory.note_use("website", str(args.get("url", "")))
+
     def _on_notification(self, text: str, source: str) -> None:
         # shown or spoken only: a notification is never run as a command
         self.audit.record("notification", source=source, text=text)
@@ -107,6 +143,7 @@ class Orchestrator:
             t0 = time.perf_counter()
             self._stopping = False
             self.desktop.stop_event.clear()
+            self._turn_tools, self._turn_saved = [], []
             self._task = asyncio.ensure_future(self._route(text))
             try:
                 via, answer = await self._task
@@ -119,9 +156,19 @@ class Orchestrator:
                 self._task = None
             reply = Reply(answer, via, time.perf_counter() - t0)
             log.info("%s in %.2fs: %r -> %r", via, reply.seconds, text, answer)
+            if self.memory and self.settings.memory.log_conversations:
+                try:
+                    self.memory.log_turn(text, answer, via, self._turn_tools)
+                except Exception:
+                    log.exception("could not log the conversation turn")
             return reply
 
-    async def _route(self, text: str) -> tuple[str, str]:
+    async def _route(self, text: str, expanded: bool = False) -> tuple[str, str]:
+        # the user's own commands ("good night" -> "lock the pc and mute"): run what it stands for, as if
+        # they had said it (with all the usual checks). One level only: a command can't call another.
+        if self.memory and not expanded and (cmd := self.memory.command(text)):
+            self.memory.used(cmd.id)
+            return await self._route(cmd.text, expanded=True)
         answer = await self.router.handle(text)
         if answer is not None:
             return "router", answer
@@ -131,10 +178,28 @@ class Orchestrator:
             result = await self.registry.execute(*info, "user")
             if not result.data.get("unreachable"):
                 return "n8n", result.message
+        if self.memory and (day := history_request(text)):
+            return "agent", await self.agent.handle(text, day)    # read that day's log, then sum it up, no tools
         if self.settings.n8n.enabled and (mail := mail_summary_request(text)):
             return "agent", await self.agent.handle(text, mail)   # read it, then summarise with no tools on offer
         q = web_question(text)                 # fresh facts: search first, then the model answers from it
-        return "agent", await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
+        answer = await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
+        return "agent", self._honest_about_memory(answer)
+
+    _MEMORY_CLAIM = re.compile(r"\b(?:i'?ll|i will|i'?ve|i have|i'?m going to|i shall)\s+(?:now\s+|make sure to\s+|definitely\s+)?"
+                               r"(?:remember|keep (?:that|this|it) in mind|save[ds]?|saved|note[ds]?|noted|store[ds]?|stored|"
+                               r"make a note|call you)\b|\bnoted\b|\bsaved (?:that|this|it)\b", re.I)
+    _SAVERS = {"remember", "save_memory", "remember_place", "save_place", "add_command", "update_memory"}
+
+    def _honest_about_memory(self, answer: str) -> str:
+        """The model said it would remember something but no memory tool ran: take the claim out and
+        say so plainly. (qwen2.5 did this even when told not to.)"""
+        if not self.memory or not self._MEMORY_CLAIM.search(answer) or self._SAVERS & set(self._turn_saved):
+            return answer
+        kept = [x for x in re.split(r"(?<=[.!?])\s+", answer.strip()) if x and not self._MEMORY_CLAIM.search(x)]
+        honest = " ".join(kept + ["That isn't in my memory yet: say “remember that …” if you want me to keep it."])
+        self.agent.conversation.replace_last_answer(honest)
+        return honest
 
     def emergency_stop(self) -> None:
         """Stop everything now. Call on the event loop (from another thread: loop.call_soon_threadsafe)."""
@@ -179,4 +244,7 @@ class Orchestrator:
         if self.searx is not None:
             await self.searx.aclose()
         await self.helper.aclose()
+        if self.memory is not None:
+            self.memory.close()
+            self.memory = None
         await self.llm.aclose()

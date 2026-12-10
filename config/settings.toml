@@ -52,6 +52,12 @@ phone = false                    # true = notifications to your phone via the fr
 mail_alerts = true               # new important Gmail is announced (after connecting Google, see README)
 event_reminder_minutes = 10      # warn this long before calendar events; 0 = off
 
+[memory]
+enabled = true
+file = ""                        # "" = data/memory.db: everything JARVIS remembers, one local SQLite file
+log_conversations = true         # keep each exchange (passwords, codes, long numbers hidden) for "what did we do yesterday"
+prompt_chars = 1200              # how much of the memory the AI sees with every request
+
 [desktop]
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
 

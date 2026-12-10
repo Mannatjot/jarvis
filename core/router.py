@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 
 from core.timers import parse_duration
@@ -253,6 +254,97 @@ def _google_plan(s: str, original: str) -> Plan | None:
         i = original.lower().find(title)
         title = original[i:i + len(title)] if i >= 0 else title             # keep "Dentist" as typed
         return run("calendar_add", title=title, date=m["date"], time=m["time"] or "", minutes=minutes)
+    return None
+
+
+# ---------------------------------------------------------------- memory
+
+_PREFERENCE = re.compile(r"\b(i (?:really )?(?:like|love|prefer|enjoy|hate|dislike|don't like|do not like|want|always|never|"
+                         r"usually)|my fav(?:ou)?rite|call me|i'm into|i am into)\b")
+_TASK = re.compile(r"\b(i'?m working on|i am working on|working on|deadline|due (?:on|by|this|next|tomorrow|today)|"
+                   r"my (?:project|exam|assignment|thesis|report|presentation)|i have (?:an? )?(?:exam|meeting|test|interview))\b")
+_ACTION_START = (r"(?:open|play|lock|turn|set|start|close|pause|resume|stop|show|mute|unmute|search|run|take|switch|go|"
+                 r"read|check|tell|what|minimi[sz]e|maximi[sz]e|launch|put|volume|skip|next|previous|brief|give)")
+
+
+def memory_kind(text: str) -> str:
+    t = text.lower()
+    return "preference" if _PREFERENCE.search(t) else "task" if _TASK.search(t) else "fact"
+
+
+def history_request(text: str) -> tuple[str, dict] | None:
+    """'What did we do yesterday?': recall that day's log, then the model sums it up (no tools on offer)."""
+    s = normalize(text)
+    m = re.fullmatch(r"what (?:did|have) (?:we|i|you) (?:do|done|talk about|talked about|discuss|discussed|say|said|work on|"
+                     r"worked on)(?: (?:on|during))?(?: (?P<day>.+))?|what happened(?: (?:on|during))? (?P<day2>.+)|"
+                     r"(?:summari[sz]e|recap)(?: what we did)?(?: on)? (?P<day3>yesterday|today|last week|this week|"
+                     r"(?:last )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)", s)
+    if not m:
+        return None
+    day = (m["day"] or m["day2"] or m["day3"] or "today").strip()
+    return "recall", {"day": day}
+
+
+def _memory_plan(s: str, original: str) -> Plan | None:
+    def run(tool: str, **args) -> Plan:
+        return Plan((Action(tool, args),))
+
+    def orig(part: str) -> str:            # the same words with the user's own capitals
+        i = original.lower().replace("’", "'").find(part)
+        return original[i:i + len(part)] if i >= 0 else part
+
+    # places: "remember this folder as projects", "remember E:\Projects as projects"
+    if (m := re.fullmatch(r"(?:remember|save|bookmark|note) (?:this|the current|the open|my current) "
+                          r"(?P<what>location|folder|place|directory|page|site|website|tab)(?: as (?P<name>.+))?", s)):
+        what = {"page": "page", "site": "page", "website": "page", "tab": "page"}.get(m["what"], "folder" if m["what"] in
+                                                                                       ("folder", "directory") else "location")
+        return run("remember_place", name=m["name"] or "", what=what)
+    if (m := re.search(r"(?:remember|save|bookmark) (?P<target>[a-z]:\\.*?|https?://\S+) as (?P<name>.+)$", original, re.I)):
+        return run("remember_place", name=m["name"].strip(" .\"'"), target=m["target"].strip(" \"'"))
+
+    # look at memory
+    if re.fullmatch(r"what (?:do|else do) you (?:remember|know)(?: about me)?|what have you (?:remembered|saved)(?: about me)?|"
+                    r"(?:show|list|read|tell)(?: me)? (?:my |all |all my |your )?memor(?:y|ies)|what's in your memory", s):
+        return run("list_memories")
+    if re.fullmatch(r"(?:what|which) (?:places|folders) (?:do you remember|have you saved|have i saved)|(?:show|list)(?: me)?"
+                    r" (?:my )?saved (?:places|folders)|(?:show|list)(?: me)? my places", s):
+        return run("list_memories", kind="place")
+    if re.fullmatch(r"(?:what|which) (?:custom )?commands (?:do i have|have i made|have i set up)|(?:show|list)(?: me)? (?:my )?"
+                    r"(?:custom )?commands", s):
+        return run("list_memories", kind="command")
+
+    # change and forget (both ask yes/no, showing exactly what goes)
+    if (m := re.fullmatch(rf"(?:change|update|edit) (?:memory |item )?{_NUM} to (?P<x>.+)", s)):
+        return run("update_memory", number=int(_num(m[1])), text=orig(m["x"]))
+    if re.fullmatch(r"forget (?:that|it|this|the last one|that one|this one|(?:this|that) (?:preference|memory|fact|place|command))", s):
+        return run("forget_memory", which="last")
+    if (m := re.fullmatch(rf"(?:forget|delete|remove) (?:memory|item|place|command)? ?{_NUM}", s)):
+        return run("forget_memory", which=_num(m[1]))
+    if (m := re.fullmatch(r"forget (?:that |about |the )?(?P<x>.+)", s)):
+        return run("forget_memory", which=m["x"])
+
+    # custom commands: "when I say good night, lock the pc"
+    if (m := re.fullmatch(r"when i say (?P<p>[^,]+?), ?(?:then |please |you should |jarvis )?(?P<a>.+)", s)) \
+            or (m := re.fullmatch(rf"when i say (?P<p>.+?) (?:then |please |you should )?(?P<a>{_ACTION_START}\b.+)", s)):
+        return run("add_command", phrase=m["p"].strip(" \"'“”"), does=orig(m["a"]))
+
+    if (m := re.fullmatch(r"(?:from now on,? |and )?(?:please |pls )?call me (?P<x>[a-z][a-z .'-]{0,30}?)(?: from now on| please)?", s)):
+        return run("remember", text=f"Call me {orig(m['x']).strip()}", kind="preference")
+
+    # "my sister's name is Priya, please keep that in mind": the thing comes first
+    if (m := re.fullmatch(r"(?:by the way,? |btw,? |fyi,? |just so you know,? )?(?P<x>.{3,300}?)[,.;:!-]* (?:so )?(?:please |pls |and )?"
+                          r"(?:keep (?:that|this|it) in mind|remember (?:that|this|it)|don't forget (?:that|this|it)|"
+                          r"make a note of (?:that|this|it)|note (?:that|this|it) down|save (?:that|this) to (?:your )?memory)", s)):
+        text = orig(m["x"]).strip(" ,.")
+        return run("remember", text=text, kind=memory_kind(text))
+
+    # remember something: "remember that I like jazz". "Remember to ..." is left to the AI (maybe a reminder).
+    if (m := re.fullmatch(r"(?:remember|note|keep in mind|don't forget)(?: that)? (?P<x>(?!to )(?!this\b).+)", s)):
+        text = orig(m["x"])
+        return run("remember", text=text, kind=memory_kind(text))
+    if (m := re.fullmatch(r"(?:remember|note) (?:this|that)[:,]? (?P<x>.+)", s)):
+        text = orig(m["x"])
+        return run("remember", text=text, kind=memory_kind(text))
     return None
 
 
@@ -580,7 +672,7 @@ def plan(text: str) -> Plan | None:
         return None
     if re.match(r"^(type|dictate)\b", s):      # "type salt and pepper" is one thing to type
         return _clause(s, text)
-    if (job := _n8n_plan(s, text)) or (job := _google_plan(s, text)):
+    if (job := _n8n_plan(s, text)) or (job := _google_plan(s, text)) or (job := _memory_plan(s, text)):
         return job
     parts = [p for p in _SPLIT.split(s) if p]
     if len(parts) > 1:
@@ -595,10 +687,15 @@ def plan(text: str) -> Plan | None:
 
 
 class Router:
-    def __init__(self, registry: ToolRegistry):
+    def __init__(self, registry: ToolRegistry, is_place: Callable[[str], bool] | None = None):
         self.registry = registry
+        self.is_place = is_place          # a saved place ("open projects") wins over an app of that name
 
     async def handle(self, text: str) -> str | None:
+        s = normalize(text)
+        if self.is_place and (m := re.fullmatch(r"(?:open|go to|show me|take me to|show)(?: up)? (?:my |the )?(.+?)"
+                                                 r"(?: folder| page| site| website)?", s)) and self.is_place(m[1]):
+            return (await self.registry.execute("open_place", {"name": m[1]}, "user")).message
         p = plan(text)
         if p is None:
             return None

@@ -286,9 +286,64 @@ def cmd_audit(settings: Settings) -> int:
     return 0
 
 
+def cmd_memory(settings: Settings, words: list[str]) -> int:
+    """See and change what JARVIS remembers:
+      memory                     list everything
+      memory forget N            forget item N (asks first)
+      memory change N new text   change item N
+      memory history [day]       what was said that day (default today)"""
+    from memory.database import MemoryRefused, MemoryStore, day_range
+    store = MemoryStore(settings.memory.path(settings.paths.root, settings.paths.data))
+    try:
+        if not words or words[0] == "list":
+            items = store.items()
+            print(f"Memory file: {store.path}")
+            if not items:
+                print("Nothing remembered yet.")
+            for it in items:
+                print(f"{it.id:>4}  {it.describe()}   ({it.source}, {it.updated[:10]})")
+            apps = ", ".join(f"{t} ({n})" for t, n in store.frequent("app", 8))
+            if apps:
+                print(f"\nApps opened most: {apps}")
+            return 0
+        if words[0] == "forget" and len(words) == 2 and words[1].isdigit():
+            it = store.get(int(words[1]))
+            if it is None:
+                print(f"There's no item {words[1]}.")
+                return 1
+            if input(f"Forget {it.describe()}? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Kept.")
+                return 0
+            store.remove(it.id)
+            print("Forgotten.")
+            return 0
+        if words[0] == "change" and len(words) >= 3 and words[1].isdigit():
+            try:
+                print("Now:", store.update(int(words[1]), " ".join(words[2:])).describe())
+            except MemoryRefused as e:
+                print(e)
+                return 1
+            return 0
+        if words[0] == "history":
+            rng = day_range(" ".join(words[1:]) or "today")
+            if rng is None:
+                print("I didn't understand that day.")
+                return 1
+            turns = store.turns(rng[0], rng[1])
+            print(f"{len(turns)} exchanges {rng[2]}:")
+            for t in turns:
+                print(f"{t.at[11:16]}  you: {t.user_text}\n       JARVIS ({t.via}): {t.reply}")
+            return 0
+        print(cmd_memory.__doc__)
+        return 2
+    finally:
+        store.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="JARVIS local assistant")
-    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit"], nargs="?", default="check")
+    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit", "memory"], nargs="?", default="check")
+    parser.add_argument("words", nargs="*", help="for memory: list | forget N | change N text | history [day]")
     parser.add_argument("--seconds", type=int, default=10, help="how long the mic check runs")
     args = parser.parse_args(argv)
 
@@ -302,6 +357,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "audit":
         return cmd_audit(settings)
+    if args.command == "memory":
+        return cmd_memory(settings, args.words)
     if args.command == "mic":
         return asyncio.run(cmd_mic(settings, args.seconds))
     run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice}[args.command]

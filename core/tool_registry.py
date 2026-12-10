@@ -88,6 +88,8 @@ class ToolRegistry:
         # as run_workflow(name="text_stats", inputs={...}). Everything still goes through execute() on
         # the real tool: allowlist, validation, prechecks, approvals and the audit log.
         self._aliases: dict[str, tuple[dict, str, Callable[[dict], dict]]] = {}
+        # called after each tool that actually ran: (name, args, result). Used to count often-used apps.
+        self.on_executed: Callable[[str, dict, "ToolResult"], None] | None = None
 
     def add_alias(self, name: str, description: str, parameters: dict, target: str,
                   to_args: Callable[[dict], dict]) -> None:
@@ -173,4 +175,9 @@ class ToolRegistry:
 
         self.audit.record("executed", source=source, tool=name, args=args.model_dump(),
                           risk=decision.risk.value, how=decision.how, ok=result.ok, result=result.message)
+        if self.on_executed:
+            try:
+                self.on_executed(name, args.model_dump(), result)
+            except Exception:
+                log.exception("on_executed hook failed")
         return result

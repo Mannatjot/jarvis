@@ -162,6 +162,19 @@ class BrowserSettings(_Strict):
         return Path(self.downloads_dir).expanduser()
 
 
+class MemorySettings(_Strict):
+    enabled: bool = True
+    file: str = ""                           # "" = memory.db in the data folder; never leaves this PC
+    log_conversations: bool = True           # keep every exchange (secrets hidden) for "what did we do yesterday"
+    prompt_chars: int = Field(1200, ge=0, le=4000)   # how much of it the AI sees in every request
+
+    def path(self, root: Path, data: Path) -> Path:
+        if not self.file:
+            return data / "memory.db"
+        p = Path(self.file).expanduser()
+        return p if p.is_absolute() else root / p
+
+
 class Paths(_Strict):
     root: Path = ROOT
     data: Path = ROOT / "data"
@@ -179,6 +192,7 @@ class Settings(_Strict):
     browser: BrowserSettings = BrowserSettings()
     search: SearchSettings = SearchSettings()
     n8n: N8nSettings = N8nSettings()
+    memory: MemorySettings = MemorySettings()
     paths: Paths = Paths()
 
 

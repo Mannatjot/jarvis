@@ -76,6 +76,19 @@ TOOL_POLICY: dict[str, Policy] = {
     "list_workflows":   Policy(Risk.SAFE, llm=True),
     "run_workflow":     Policy(Risk.SAFE, llm=True),
 
+    # memory (tools/memory_tools.py): your own words are saved at once; the AI saving something on its
+    # own asks first (so web pages and emails can't plant lasting instructions); forgetting asks first
+    "remember":       Policy(Risk.SAFE, llm=False),
+    "remember_place": Policy(Risk.SAFE, llm=False),
+    "save_memory":    Policy(Risk.CONFIRM, llm=True),
+    "save_place":     Policy(Risk.CONFIRM, llm=True),
+    "add_command":    Policy(Risk.CONFIRM, llm=True),    # a standing rule: always asks, whoever made it
+    "list_memories":  Policy(Risk.SAFE, llm=True),
+    "recall":         Policy(Risk.SAFE, llm=True),
+    "open_place":     Policy(Risk.SAFE, llm=True),       # opens through open_path / open_website and their checks
+    "forget_memory":  Policy(Risk.SAFE, llm=True),       # escalated to CONFIRM once it's clear which item goes
+    "update_memory":  Policy(Risk.SAFE, llm=False),      # escalated to CONFIRM
+
     # your own direct commands only: they act on whatever window is in front
     "window_control": Policy(Risk.SAFE, llm=False),     # minimise / maximise / restore
     "close_window":   Policy(Risk.SAFE, llm=False),     # can lose unsaved work in that window

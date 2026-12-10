@@ -76,9 +76,9 @@ class SilentSpeaker:
         pass
 
 
-async def converse(audio, models, handle, timeout=30):
+async def converse(audio, models, handle, timeout=30, follow_up=1.0):
     tts, stt = models
-    cfg = S.voice.model_copy(update={"earcons": False, "follow_up": 1.0})
+    cfg = S.voice.model_copy(update={"earcons": False, "follow_up": follow_up})
     a = VoiceAssistant(cfg, AudioMic(audio), SilentSpeaker(), None,
                        WakeWord(M / "openwakeword", cfg.wake_model), VoiceActivity(M / "openwakeword"),
                        stt, tts, handle)
@@ -134,9 +134,11 @@ async def test_spoken_question_end_to_end_through_router_and_qwen(models):
     try:
         tts = models[0]
         gap = np.zeros(int(16000 * 0.6), np.int16)
-        audio = np.concatenate([speech_16k(tts, "Hey Jarvis. What's the volume?"), np.zeros(16000 * 2, np.int16),
+        # the follow-up starts after the reply has been spoken (the mic buffer is emptied after JARVIS
+        # speaks, so its own voice isn't heard); "The volume is at 92 percent" alone takes ~2 s
+        audio = np.concatenate([speech_16k(tts, "Hey Jarvis. What's the volume?"), np.zeros(int(16000 * 3.5), np.int16),
                                 speech_16k(tts, "What is the capital of Australia?"), gap])
-        await converse(audio, models, handle, timeout=60)
+        await converse(audio, models, handle, timeout=60, follow_up=4.0)
     finally:
         await jarvis.aclose()
     assert replies[0][1] == "router" and "volume is at" in replies[0][2].lower(), replies

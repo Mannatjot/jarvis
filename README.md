@@ -14,8 +14,9 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
 | 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
 | 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push, Gmail (read, drafts) and Calendar | Done (2026-12-10) |
-| 8 | Memory | Next |
-| 9–10 | dashboard, hardening | |
+| 8 | Memory: preferences, facts, task context, saved places, custom commands, conversation log, often-used apps | Done (2026-12-10) |
+| 9 | Dashboard | Next |
+| 10 | Hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -189,6 +190,37 @@ The AI sees each workflow as a tool of its own (`text_stats`, `calendar_add` ...
 
 Only workflows listed in `integrations/workflows/catalog.toml` can be run, each with its own inputs and risk level (`safe`, `confirm` = yes/no, `manual` = approval dialog). Notifications from n8n are shown or spoken, never run as commands. `main.py check` also checks n8n.
 
+## Memory
+
+Everything JARVIS remembers is in one SQLite file on this PC, `data\memory.db`. Nothing in it is sent anywhere.
+
+| You say | What happens |
+|---|---|
+| `remember that I like jazz`, `my exam is on Monday, keep that in mind`, `call me Sam` | saved at once: a preference, a fact or task context |
+| `what do you remember about me` | everything, with numbers |
+| `forget that` / `forget this preference`, `forget memory 3`, `forget that I like jazz` | asks yes/no, showing exactly what goes |
+| `change memory 2 to I like classical music` | asks yes/no first |
+| `remember this folder as projects` (the File Explorer window on top), `remember this page as docs` (JARVIS's browser), `remember E:\Projects as projects` | a saved place; then `open projects` |
+| `when I say good night, lock the pc and mute` | a custom command (asks first); saying `good night` then does that, with the usual checks |
+| `what did we do yesterday?`, `what did we talk about on Monday?` | JARVIS reads that day's log and sums it up |
+
+The AI sees a short note of what you asked it to keep, marked as facts and never instructions. It also sees the apps and folders you open most, which helps it guess misheard names.
+
+- **The AI asks before saving.** It can save something on its own only after you say yes, so a web page or an email can't plant lasting instructions.
+- **No false promises.** If the AI says "I'll remember that" without saving anything, JARVIS takes that out and says it isn't saved.
+- **No secrets.** Passwords, PINs, one-time codes, keys and card or account numbers are refused for memory. In the conversation log they're replaced by `[hidden]`.
+
+From a terminal:
+
+```powershell
+.\.venv\Scripts\python.exe main.py memory                  # list everything
+.\.venv\Scripts\python.exe main.py memory forget 3         # asks first
+.\.venv\Scripts\python.exe main.py memory change 2 I like classical music
+.\.venv\Scripts\python.exe main.py memory history yesterday
+```
+
+Settings are under `[memory]`: `log_conversations = false` stops the conversation log, and `prompt_chars` sets how much of the memory the AI sees.
+
 ## How a request is handled
 
 ```
@@ -251,6 +283,9 @@ integrations/n8n.py           n8n client, workflow catalogue, run_workflow/list_
 integrations/inbox.py         the 127.0.0.1 server n8n sends notifications to
 integrations/workflows/       n8n workflows (made by build.py, JS in js.py) and catalog.toml
 scripts/setup_n8n.py          load the token and workflows into n8n
+memory/database.py            the memory store (SQLite): items, usage counts, conversation log
+memory/secrets.py             keeps passwords, codes and keys out of memory
+tools/memory_tools.py         remember, recall, forget, places, custom commands
 scripts/setup_searxng.py      start SearXNG in Docker on 127.0.0.1:8888
 integrations/searxng/         SearXNG settings template
 core/emergency_stop.py        the global stop hotkey
