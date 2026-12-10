@@ -161,11 +161,9 @@ class VoiceAssistant:
                 retried = True
                 await self.say("Sorry, say that again?", watch=False)
                 continue
-            text = strip_wake_word(heard.text)
-            if not text:                                       # just "Jarvis": still listening
-                self._cue(LISTEN_TONE)
-                follow_up = False
-                continue
+            # "Jarvis, open Spotify" -> "open Spotify". A bare "Jarvis" still gets an answer, so you
+            # can hear that it is listening.
+            text = strip_wake_word(heard.text) or heard.text
             if is_dismissal(text, after_interrupt):
                 if normalize(text).startswith("thank"):
                     await self.say("You're welcome.", watch=False)

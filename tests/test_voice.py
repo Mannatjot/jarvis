@@ -335,11 +335,12 @@ def test_strip_wake_word(text, expected):
 
 
 @pytest.mark.anyio
-async def test_repeating_the_wake_word_just_keeps_listening():
+async def test_bare_jarvis_is_answered_and_a_leading_jarvis_is_dropped():
     seen = []
     async def handle(text):
         seen.append(text)
         return "ok"
-    a, tts, _ = make([WAKE] + words() + words() + [SIL] * 20, FakeSTT("Jarvis.", "Jarvis, open notepad"), handle)
+    a, tts, _ = make([WAKE] + words() + [SIL] * 3 + words() + [SIL] * 20,
+                     FakeSTT("Jarvis.", "Jarvis, open notepad"), handle)
     await run_one(a)
-    assert seen == ["open notepad"] and tts.said == ["ok"]
+    assert seen == ["Jarvis.", "open notepad"] and tts.said == ["ok", "ok"]
