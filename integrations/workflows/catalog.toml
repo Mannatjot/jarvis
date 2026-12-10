@@ -1,36 +1,169 @@
 # The n8n workflows JARVIS knows about. Only workflows listed here with a webhook path can be run.
 # risk: "safe" runs at once, "confirm" asks yes/no, "manual" needs a click on the approval dialog.
-# Every input listed is required and arrives in n8n as text in the webhook body.
-# scripts/setup_n8n.py loads each `file` into n8n and switches on the ones with a path.
+# inputs are required, optional ones may be left out; all arrive in n8n as text in the webhook body.
+# url_inputs are checked before running: pages on this PC or the home network are refused.
+# Several entries can share one workflow file (one workflow, several webhooks).
+# The workflow files are made by build.py; scripts/setup_n8n.py loads them into n8n.
 
 [[workflow]]
 name = "ping"
 title = "JARVIS Ping"
 description = "Checks that n8n is working."
 path = "jarvis-ping"
-risk = "safe"
 file = "ping.json"
+
+[[workflow]]
+name = "weather"
+title = "JARVIS Weather"
+description = "Current weather and today's and tomorrow's forecast for a place (Open-Meteo)."
+path = "jarvis-weather"
+optional = { place = "a city; leave out for the user's home city" }
+file = "info.json"
+
+[[workflow]]
+name = "exchange_rate"
+title = "JARVIS Exchange Rate"
+description = "Converts money between currencies at today's European Central Bank rate."
+path = "jarvis-exchange-rate"
+inputs = { from = "currency code or name, e.g. USD", to = "currency code or name, e.g. INR" }
+optional = { amount = "how much, default 1" }
+file = "info.json"
+
+[[workflow]]
+name = "crypto_price"
+title = "JARVIS Crypto Price"
+description = "Live price of a cryptocurrency and its 24-hour change (CoinGecko)."
+path = "jarvis-crypto-price"
+inputs = { coin = "e.g. bitcoin, eth, solana" }
+optional = { currency = "e.g. usd, inr; default the user's currency" }
+file = "info.json"
+
+[[workflow]]
+name = "news"
+title = "JARVIS News"
+description = "Top news headlines, or the latest on a topic (Google News)."
+path = "jarvis-news"
+optional = { topic = "what the news should be about; leave out for top headlines" }
+file = "info.json"
+
+[[workflow]]
+name = "briefing"
+title = "JARVIS Briefing"
+description = "A short daily briefing: the date, home weather and top headlines."
+path = "jarvis-briefing"
+file = "info.json"
+
+[[workflow]]
+name = "routine_add"
+title = "JARVIS Add Routine"
+description = "Adds a repeating reminder, e.g. every weekday at 9:30 to drink water."
+path = "jarvis-routine-add"
+inputs = { text = "what to remind about", time = "e.g. 9:30, 18:00 or 6 pm" }
+optional = { days = "every day (default), weekdays, weekends or day names like mon, wed" }
+file = "routines.json"
+
+[[workflow]]
+name = "routines"
+title = "JARVIS Routines"
+description = "Lists the repeating reminders, with their numbers."
+path = "jarvis-routines"
+file = "routines.json"
+
+[[workflow]]
+name = "routine_remove"
+title = "JARVIS Remove Routine"
+description = "Removes a repeating reminder by its number."
+path = "jarvis-routine-remove"
+risk = "confirm"
+inputs = { number = "the routine's number from the list" }
+file = "routines.json"
+
+[[workflow]]
+name = "watch_add"
+title = "JARVIS Watch Page"
+description = "Checks a web page every 30 minutes and tells the user when it changes, or when it shows some text."
+path = "jarvis-watch-add"
+inputs = { url = "the page's full address" }
+optional = { contains = "text to wait for, e.g. in stock", label = "a short name for the page" }
+url_inputs = ["url"]
+file = "watch.json"
+
+[[workflow]]
+name = "watches"
+title = "JARVIS Watched Pages"
+description = "Lists the watched web pages, with their numbers."
+path = "jarvis-watches"
+file = "watch.json"
+
+[[workflow]]
+name = "watch_remove"
+title = "JARVIS Stop Watching"
+description = "Stops watching a web page, by its number."
+path = "jarvis-watch-remove"
+risk = "confirm"
+inputs = { number = "the watched page's number from the list" }
+file = "watch.json"
+
+[[workflow]]
+name = "alert_add"
+title = "JARVIS Add Price Alert"
+description = "Tells the user when a cryptocurrency or exchange rate goes above or below a price."
+path = "jarvis-alert-add"
+inputs = { asset = "a coin like bitcoin, or a currency pair like usd to inr", direction = "above or below", price = "the price, a number" }
+optional = { currency = "for coins: usd, inr ...; default the user's currency" }
+file = "alerts.json"
+
+[[workflow]]
+name = "alerts"
+title = "JARVIS Price Alerts"
+description = "Lists the price alerts, with their numbers."
+path = "jarvis-alerts"
+file = "alerts.json"
+
+[[workflow]]
+name = "alert_remove"
+title = "JARVIS Remove Price Alert"
+description = "Removes a price alert by its number."
+path = "jarvis-alert-remove"
+risk = "confirm"
+inputs = { number = "the alert's number from the list" }
+file = "alerts.json"
+
+[[workflow]]
+name = "health"
+title = "JARVIS Health"
+description = "Checks the AI model, web search, n8n and the internet are working. Also watches them every 5 minutes."
+path = "jarvis-health"
+file = "health.json"
+
+[[workflow]]
+name = "phone"
+title = "JARVIS Phone"
+description = "Sends a short message to the user's own phone (ntfy). Only if phone notifications are switched on."
+path = "jarvis-phone"
+risk = "confirm"
+inputs = { text = "the message" }
+file = "phone.json"
 
 [[workflow]]
 name = "text_stats"
 title = "JARVIS Text Stats"
 description = "Counts the words and sentences in a text, its reading time and most used words."
 path = "jarvis-text-stats"
-risk = "safe"
 inputs = { text = "the text to analyse" }
 file = "text_stats.json"
 
 [[workflow]]
 name = "reminder"
 title = "JARVIS Reminder"
-description = "n8n reminds the user after a delay, in the background, by sending JARVIS a notification."
+description = "A one-off reminder after a delay, sent by n8n in the background."
 path = "jarvis-reminder"
-risk = "safe"
 inputs = { message = "what to remind the user about", seconds = "how many seconds from now, 1 to 86400" }
 file = "reminder.json"
 
 [[workflow]]
-name = "morning_hello"
-title = "JARVIS Morning Hello"
-description = "Scheduled: says good morning and the date at 8:00. Off until you switch it on in n8n."
+name = "morning_briefing"
+title = "JARVIS Morning Briefing"
+description = "Scheduled: the briefing, spoken at briefing_time. Off until briefing_time is set under [n8n]."
 file = "morning_hello.json"
+enabled_by = "briefing_time"

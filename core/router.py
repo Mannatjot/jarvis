@@ -102,6 +102,178 @@ def web_question(text: str) -> str | None:
     return q[:200] or None
 
 
+# ---------------------------------------------------------------- n8n: information and background jobs
+
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty".split())}
+_NUM = r"(?:number |no\.? |#)?(\d+|" + "|".join(_NUMBER_WORDS) + ")"
+_COIN = (r"(bitcoin|btc|ethereum|ether|eth|solana|sol|dogecoin|doge|xrp|ripple|cardano|ada|litecoin|ltc|bnb|"
+         r"polkadot|tether|usdt|shiba inu|shib|tron|toncoin|avalanche|chainlink|polygon|pepe)")
+_CUR = (r"(dollars?|usd|bucks?|rupees?|inr|rs|euros?|eur|pounds?|gbp|sterling|yen|jpy|yuan|cny|francs?|chf|"
+        r"dirhams?|aed|riyals?|sar|ringgit|won|baht|pesos?|rand|lira|ruble|aud|cad|sgd)")
+_ASK = r"(?:(?:can|could|would) you |please )?(?:tell me |check |give me |find out |show me |get me )?"
+_WHEN = r"(?: (?:today|tonight|now|right now|currently|tomorrow|this week|this weekend))?"
+_PLACE = r"(?: (?:here|outside|near me|around here)| (?:in|at|for|of|around) (?P<place>[a-z][a-z .'-]{1,40}?))?"
+_TIME = r"(\d{1,2}(?:[:.]\d{2})?(?: ?[ap]\.? ?m\.?)?|noon|midnight)"
+_DAYNAME = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+_DAYS = (rf"(day|daily|morning|evening|night|weekdays?|week ?days?|weekends?|work ?days?|"
+         rf"{_DAYNAME}(?:(?:,| and| &|,? and)? {_DAYNAME})*)")
+_URL = re.compile(r"https?://[^\s<>\"']+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s<>\"']*)?", re.I)
+
+
+def _wf(name: str, **inputs: str) -> tuple[str, dict]:
+    return "run_workflow", {"name": name, "inputs": {k: v for k, v in inputs.items() if v}}
+
+
+def _num(word: str) -> str:
+    return _NUMBER_WORDS.get(word, word)
+
+
+def _amount(text: str) -> str:
+    """'45k' -> 45000, '1.5 lakh' -> 150000, '45,000' -> 45000."""
+    m = re.fullmatch(r"([\d,]*\.?\d+) ?(k|thousand|lakh|lakhs|lac|million|m|crore)?", text.strip())
+    if not m:
+        return ""
+    n = float(m[1].replace(",", ""))
+    n *= {"k": 1e3, "thousand": 1e3, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "million": 1e6, "m": 1e6,
+          "crore": 1e7}.get(m[2] or "", 1)
+    return f"{n:.10g}"
+
+
+def info_request(text: str) -> tuple[str, dict] | None:
+    """Questions an n8n workflow answers better than a web search: weather, crypto prices,
+    exchange rates, news, the briefing, the health check. Returns the run_workflow call."""
+    s = normalize(text)
+    s = re.sub(r"^(?:hey |ok |okay )+", "", s)
+    if (m := re.fullmatch(_ASK + r"(?:(?:what(?:'s| is)|how(?:'s| is)) )?(?:the |today's |tomorrow's )?(?:current )?"
+                          r"(?:weather|forecast|temperature|temp)(?: like| forecast| report| outside)?" + _WHEN +
+                          _PLACE + _WHEN, s)) \
+            or (m := re.fullmatch(r"(?:will|is) it (?:going to )?(?:rain|snow|be (?:hot|cold|sunny|cloudy|windy|"
+                                  r"humid|raining))" + _WHEN + _PLACE + _WHEN, s)) \
+            or (m := re.fullmatch(r"how (?:hot|cold|warm|humid) is it" + _WHEN + _PLACE + _WHEN, s)) \
+            or (m := re.fullmatch(r"(?:do i need|should i (?:take|carry|bring)) an umbrella" + _WHEN + _PLACE + _WHEN, s)):
+        place = (m["place"] or "").strip()
+        if place in {"here", "my area", "my city", "home", "outside"}:
+            place = ""
+        return _wf("weather", place=place)
+
+    if (m := re.fullmatch(_ASK + r"(?:(?:what(?:'s| is) )?(?:the )?(?:current |live |latest )?(?:price|value|rate) of |"
+                          r"how much is (?:a |one |1 )?)" + _COIN + r"(?: worth)?" + _WHEN +
+                          r"(?: in " + _CUR + r")?" + _WHEN, s)) \
+            or (m := re.fullmatch(_ASK + r"(?:what(?:'s| is) )?(?:the )?(?:current |live |latest )?" + _COIN +
+                                  r" (?:price|rate|value)" + _WHEN + r"(?: in " + _CUR + r")?" + _WHEN, s)):
+        return _wf("crypto_price", coin=m[1], currency=m[2] or "")
+
+    if (m := re.fullmatch(_ASK + r"(?:convert |change |how much is |how many \w+ is |what(?:'s| is) )?"
+                          r"([\d,.]+ ?(?:k|thousand|lakh|million)?) ?" + _CUR + r" (?:to|in|into) " + _CUR +
+                          r"(?: right now| today)?", s)):
+        return _wf("exchange_rate", amount=_amount(m[1]), **{"from": m[2]}, to=m[3])
+    if (m := re.fullmatch(_ASK + r"(?:what(?:'s| is) )?(?:the )?(?:current |today's |latest )?(?:exchange rate "
+                          r"(?:of |for |from |between )?)?(?:the |one |1 |a )?" + _CUR +
+                          r" (?:to|vs|versus|against|and|in) (?:the )?" + _CUR +
+                          r"(?: exchange)?(?: rate)?(?: right now| today)?", s)) \
+            or (m := re.fullmatch(_ASK + r"(?:what(?:'s| is) )?(?:the )?(?:current |today's )?" + _CUR +
+                                  r" rate(?: in " + _CUR + r")?(?: right now| today)?", s)):
+        return _wf("exchange_rate", **{"from": m[1]}, to=m[2] or "")
+
+    if re.fullmatch(_ASK + r"(?:(?:what(?:'s| is|'re| are) )?(?:the |today's |the latest |the top |any )?"
+                    r"(?:latest |top |breaking )?(?:news|headlines)(?: today| right now| for today)?|"
+                    r"(?:what(?:'s| is) )?(?:happening|going on) in the world(?: today)?)", s):
+        return _wf("news")
+    if (m := re.fullmatch(_ASK + r"(?:(?:what(?:'s| is|'re| are) )?(?:the |any )?(?:latest |recent |top )?"
+                          r"(?:news|headlines|updates?) (?:about|on|regarding|for|from)|what(?:'s| is) the latest (?:on|about|with)) "
+                          r"(?:the )?(.{2,80})", s)):
+        i = text.lower().replace("’", "'").find(m[1])
+        return _wf("news", topic=text[i:i + len(m[1])] if i >= 0 else m[1])   # keep "SpaceX" as typed
+
+    if re.fullmatch(_ASK + r"(?:brief me|(?:what(?:'s| is) )?(?:my |the |a |today's )?(?:daily |morning |evening )?"
+                    r"(?:briefing|brief|rundown)(?: for today)?|start (?:my |the )?(?:day|briefing))", s):
+        return _wf("briefing")
+    if re.fullmatch(_ASK + r"(?:(?:run |do )?(?:a |the )?(?:health|system health|services) check|"
+                    r"is everything (?:working|running|ok|okay|fine|up)|are (?:all )?(?:your |the )?services "
+                    r"(?:running|working|up|ok)|check (?:your|jarvis'?s?|all) (?:health|services))", s):
+        return _wf("health")
+    return None
+
+
+def _n8n_plan(s: str, original: str) -> Plan | None:
+    """Phrases for the n8n background jobs, matched on the whole sentence ("every monday and
+    friday" must not be split at "and")."""
+    def run(name: str, **inputs: str) -> Plan:
+        tool, args = _wf(name, **inputs)
+        return Plan((Action(tool, args),))
+
+    # routines: repeating reminders
+    if (m := re.fullmatch(rf"(?:remind me|set (?:a |up a )?(?:daily |repeating )?reminder)(?: to)? (?P<what>.+?) "
+                          rf"(?:every|each|on) {_DAYS} at {_TIME}", s)) \
+            or (m := re.fullmatch(rf"(?:remind me|set (?:a )?reminder) (?:every|each|on) {_DAYS} at {_TIME} "
+                                  rf"(?:to|about|that) (?P<what>.+)", s)) \
+            or (m := re.fullmatch(rf"(?:every|each|on) {_DAYS} at {_TIME},? remind me (?:to|about|that) (?P<what>.+)", s)) \
+            or (m := re.fullmatch(rf"(?:remind me|set (?:a |up a )?reminder)(?: to)? (?P<what>.+?) at {_TIME} "
+                                  rf"(?:every|each|on) {_DAYS}", s)):
+        g = m.groupdict()
+        days_time = [x for x in m.groups() if x and x != g["what"]]
+        days, when = (days_time[0], days_time[1]) if not re.match(r"\d|noon|midnight", days_time[0]) \
+            else (days_time[1], days_time[0])
+        days = "every day" if days in {"day", "daily", "morning", "evening", "night"} else days
+        return run("routine_add", text=g["what"], time=when, days=days)
+    if re.fullmatch(r"(?:list|show|what are|read)(?: me)?(?: all)? my (?:routines|repeating reminders|daily reminders)|"
+                    r"what (?:routines|repeating reminders) do i have|my routines", s):
+        return run("routines")
+    if (m := re.fullmatch(rf"(?:remove|delete|cancel|stop|drop) (?:the |my )?routine {_NUM}", s)):
+        return run("routine_remove", number=_num(m[1]))
+
+    # page watch
+    url_m = _URL.search(original)
+    if url_m and (m := re.fullmatch(r"(?:watch|monitor|keep an eye on|track)(?: the)?(?: page| site| website)? (\S+)"
+                                    r"(?: (?:for|until it (?:says|shows|has)) (?P<what>.+))?|"
+                                    r"(?:tell|let|notify|alert) me(?: know)? (?:when|if) (\S+) (?:changes|is updated|"
+                                    r"updates|(?:says|shows|contains|has|mentions) (?P<what2>.+))", s)):
+        url = url_m.group(0).rstrip(".,!?;:)")
+        if not re.match(r"https?://", url, re.I):
+            url = "https://" + url
+        what = (m["what"] or m["what2"] or "").strip(" \"'“”")
+        return run("watch_add", url=url, contains=what)
+    if re.fullmatch(r"(?:what|which) (?:pages|sites|websites) are you (?:watching|monitoring|tracking)|"
+                    r"(?:list|show)(?: me)? (?:my |the )?(?:watched (?:pages|sites)|page watches|watches)", s):
+        return run("watches")
+    if (m := re.fullmatch(rf"(?:stop watching|stop monitoring|unwatch|remove (?:the )?(?:page )?watch) "
+                          rf"(?:the )?(?:page |site )?{_NUM}", s)):
+        return run("watch_remove", number=_num(m[1]))
+
+    # price alerts
+    price = r"([\d,]*\.?\d+ ?(?:k|thousand|lakh|lakhs|lac|million|crore)?)"
+    if (m := re.fullmatch(rf"(?:alert|tell|notify|ping|warn) me(?: know)? (?:when|if) (?:the )?(?P<asset>[a-z][a-z /]*?)"
+                          rf"(?: price| rate)? (?:goes |gets |is |drops |falls |dips |rises |climbs |moves |trades )?"
+                          rf"(?P<dir>above|over|below|under|past|beyond) {price}(?: (?P<cur>{_CUR[1:-1]}))?", s)) \
+            or (m := re.fullmatch(rf"let me know (?:when|if) (?:the )?(?P<asset>[a-z][a-z /]*?)(?: price| rate)? "
+                                  rf"(?:goes |gets |is |drops |falls |dips |rises |climbs )?(?P<dir>above|over|below|under) "
+                                  rf"{price}(?: (?P<cur>{_CUR[1:-1]}))?", s)) \
+            or (m := re.fullmatch(rf"(?:alert|tell|notify|warn) me (?:when|if) (?:the )?(?P<asset>[a-z][a-z /]*?)(?: price| rate)? "
+                                  rf"(?P<dir>drops|falls|dips|rises|climbs|crosses|hits|reaches) (?:to )?{price}"
+                                  rf"(?: (?P<cur>{_CUR[1:-1]}))?", s)):
+        asset, cur = m["asset"].strip(), m["cur"] or ""
+        down = m["dir"] in {"below", "under", "drops", "falls", "dips"}
+        if re.fullmatch(_CUR, asset) and cur:             # "the dollar goes above 95 rupees"
+            asset, cur = f"{asset} to {cur}", ""
+        amount = _amount(m[3])                           # groups: asset, dir, price, cur
+        return run("alert_add", asset=asset, direction="below" if down else "above", price=amount, currency=cur)
+    if re.fullmatch(r"(?:list|show|what are)(?: me)? (?:all )?(?:my |the )?(?:price )?alerts|"
+                    r"what (?:price )?alerts do i have|my price alerts", s):
+        return run("alerts")
+    if (m := re.fullmatch(rf"(?:remove|delete|cancel|stop|drop) (?:the |my )?(?:price )?alert {_NUM}", s)):
+        return run("alert_remove", number=_num(m[1]))
+
+    # your own phone (ntfy). Only "my phone": messages to other people are refused elsewhere.
+    if (m := re.fullmatch(r"(?:send|push|text) (?:a )?(?:message |note |notification )?to my phone(?: saying| that|:)? (.+)|"
+                          r"(?:send|push) (.+?) to my phone|(?:notify|ping) my phone(?: with| saying)?:? (.+)", s)):
+        said = next(g for g in m.groups() if g)
+        i = original.lower().find(said)
+        return run("phone", text=original[i:i + len(said)] if i >= 0 else said)
+    return None
+
+
 def _click_mode(word: str) -> str:
     return "double" if word.startswith("double") else "right" if word.startswith("right") else "left"
 
@@ -346,6 +518,8 @@ def plan(text: str) -> Plan | None:
         return None
     if re.match(r"^(type|dictate)\b", s):      # "type salt and pepper" is one thing to type
         return _clause(s, text)
+    if (job := _n8n_plan(s, text)):
+        return job
     parts = [p for p in _SPLIT.split(s) if p]
     if len(parts) > 1:
         plans = [_clause(p, p) for p in parts]

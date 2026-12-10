@@ -4,7 +4,7 @@
 [ollama]
 url = "http://127.0.0.1:11434"   # must stay on this PC unless allow_remote = true
 model = "qwen2.5:7b"
-num_ctx = 4096                   # context window; bigger costs VRAM (6 GB card)
+num_ctx = 8192                   # context window; tools + rules alone take ~3000 tokens. Bigger costs VRAM
 temperature = 0.3
 keep_alive = "10m"               # how long Ollama keeps the model in VRAM after a reply
 connect_timeout = 3.0            # seconds
@@ -44,6 +44,11 @@ url = "http://127.0.0.1:5678"    # local n8n in Docker; set up its JARVIS workfl
 container = "n8n"
 token_file = "data/secrets/n8n_token"   # created by the setup script; never committed
 inbox_port = 8766                # n8n sends notifications to JARVIS here (127.0.0.1 only)
+home_place = ""                  # your city, for "what's the weather" and the briefing (rerun setup_n8n.py)
+country = ""                     # news region like "IN"; empty = from Windows' region setting
+currency = ""                    # like "INR"; empty = from the country
+briefing_time = ""               # e.g. "07:30" for a spoken briefing every day; empty = off
+phone = false                    # true = notifications to your phone via the free ntfy app (see README)
 
 [desktop]
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app

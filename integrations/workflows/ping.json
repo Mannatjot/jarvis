@@ -12,8 +12,8 @@
           "responseMode": "responseNode",
           "options": {}
         },
-        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
-        "name": "Webhook",
+        "id": "3250ec29-f7f7-59e1-b045-316a0088065b",
+        "name": "Webhook jarvis-ping",
         "type": "n8n-nodes-base.webhook",
         "typeVersion": 2,
         "position": [
@@ -30,26 +30,49 @@
       },
       {
         "parameters": {
-          "respondWith": "json",
-          "options": {},
-          "responseBody": "={{ JSON.stringify({ ok: true, say: 'n8n is working.', time: $now.toISO() }) }}"
+          "jsCode": "try {\nreturn [{ json: { ok: true, say: 'n8n is working.', time: $now.toISO() } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
         },
-        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
-        "name": "Respond",
+        "id": "863c4a36-50b3-5bb6-b648-d64044e405b1",
+        "name": "Code jarvis-ping",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "bd3cd6dc-d55d-534f-a6d3-6bcc46052cc9",
+        "name": "Respond jarvis-ping",
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1.1,
         "position": [
-          220,
+          480,
           0
         ]
       }
     ],
     "connections": {
-      "Webhook": {
+      "Webhook jarvis-ping": {
         "main": [
           [
             {
-              "node": "Respond",
+              "node": "Code jarvis-ping",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-ping": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-ping",
               "type": "main",
               "index": 0
             }

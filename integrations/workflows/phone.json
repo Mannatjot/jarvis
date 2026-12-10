@@ -1,0 +1,89 @@
+[
+  {
+    "id": "jarvisPhone00001",
+    "name": "JARVIS Phone",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-phone",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "fcb2abe1-e9d3-5262-987d-2343cf847cf6",
+        "name": "Webhook jarvis-phone",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "188590f3-462a-5981-9c24-cbc98b27d8c6",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nif (!PHONE_TOPIC) return [{ json: { ok: false, say: \"Phone notifications aren't switched on. Set phone = true under [n8n] and run setup_n8n.py.\" } }];\nconst text = str(body.text).slice(0, 1000);\nif (!text) return [{ json: { ok: false, say: 'What should I send to your phone?' } }];\nawait http({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text, headers: { Title: 'JARVIS', Tags: 'robot' } });\nreturn [{ json: { ok: true, say: 'Sent to your phone.' } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "df07777d-c435-56ed-8a23-d8124014ed87",
+        "name": "Code jarvis-phone",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "776ae2ed-25d0-5420-a53a-e15a735a47f2",
+        "name": "Respond jarvis-phone",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-phone": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-phone",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-phone": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-phone",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

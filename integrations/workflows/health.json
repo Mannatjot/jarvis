@@ -1,0 +1,200 @@
+[
+  {
+    "id": "jarvisHealth0001",
+    "name": "JARVIS Health Watch",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-health",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "cab0bb78-c0e7-52c0-9d79-30432d5a22ae",
+        "name": "Webhook jarvis-health",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "f36fae11-3064-52fa-8e1b-e8ba55ebb003",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nasync function up(url) {\n  try { await this.helpers.httpRequest({ url, timeout: 6000 }); return true; } catch (e) { return false; }\n}\nconst CHECKS = { 'Ollama (the AI model)': 'http://host.docker.internal:11434/api/version',\n                 'SearXNG (web search)': 'http://host.docker.internal:8888/healthz',\n                 'the internet': 'https://www.gstatic.com/generate_204' };\nasync function status() {\n  const s = {};\n  for (const [name, url] of Object.entries(CHECKS)) s[name] = await up.call(this, url);\n  return s;\n}\n\nconst s = await status.call(this);\nconst down = Object.keys(s).filter((k) => !s[k]);\nconst say = down.length ? `Not working: ${down.join(', ')}. Everything else, and n8n, is fine.`\n                        : 'Everything is running: the AI model, web search, n8n and the internet.';\nreturn [{ json: { ok: true, status: s, say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "408b02b3-2281-5d33-bb7e-0b9c6f4c7325",
+        "name": "Code jarvis-health",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "fa98b00c-faf6-5308-b5f1-5b82ea42176e",
+        "name": "Respond jarvis-health",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 5
+              }
+            ]
+          }
+        },
+        "id": "f6d30491-4823-5866-924d-284a57e4ce9a",
+        "name": "Every 5 minutes",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nasync function up(url) {\n  try { await this.helpers.httpRequest({ url, timeout: 6000 }); return true; } catch (e) { return false; }\n}\nconst CHECKS = { 'Ollama (the AI model)': 'http://host.docker.internal:11434/api/version',\n                 'SearXNG (web search)': 'http://host.docker.internal:8888/healthz',\n                 'the internet': 'https://www.gstatic.com/generate_204' };\nasync function status() {\n  const s = {};\n  for (const [name, url] of Object.entries(CHECKS)) s[name] = await up.call(this, url);\n  return s;\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.down = sd.down || {};\nconst s = await status.call(this), out = [];\nfor (const [name, ok] of Object.entries(s)) {\n  if (!ok && !sd.down[name]) { sd.down[name] = Date.now(); out.push({ json: { text: `Heads up: ${name} stopped answering.` } }); }\n  if (ok && sd.down[name]) { delete sd.down[name]; out.push({ json: { text: `${name} is back.` } }); }\n}\nreturn out;"
+        },
+        "id": "ba382f5a-8cf1-54ca-91c7-d2904cd49725",
+        "name": "Check (5 minutes)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "fa62ca90-8bdd-598d-8cf4-b2a23211531b",
+        "name": "Tell JARVIS (Check (5 minutes))",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          480,
+          220
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Check (5 minutes)').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "a7d23bb7-a198-5aba-af3c-c12b6d52da8e",
+        "name": "Phone instead (Check (5 minutes))",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          340
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-health": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-health",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-health": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-health",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every 5 minutes": {
+        "main": [
+          [
+            {
+              "node": "Check (5 minutes)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check (5 minutes)": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Check (5 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Check (5 minutes))": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Check (5 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "saveDataSuccessExecution": "none",
+      "saveManualExecutions": false
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

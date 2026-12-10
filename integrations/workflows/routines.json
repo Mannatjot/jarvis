@@ -1,0 +1,346 @@
+[
+  {
+    "id": "jarvisRoutines01",
+    "name": "JARVIS Routines",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-routine-add",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "d9415efc-36a8-541e-b236-511622d7410e",
+        "name": "Webhook jarvis-routine-add",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "9d9cd858-3a99-5387-aaa3-307ba59f0a6f",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nfunction parseDays(s) {\n  s = str(s).toLowerCase();\n  if (!s || /daily|every ?day|all|each day/.test(s)) return DAYS.slice();\n  if (/weekday|work ?day/.test(s)) return DAYS.slice(0, 5);\n  if (/weekend/.test(s)) return ['sat', 'sun'];\n  return DAYS.filter((d) => new RegExp('\\\\b' + d).test(s));\n}\nconst clock = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };\nfunction when(r) {\n  const d = r.days.join(',');\n  const days = d === DAYS.join(',') ? 'every day' : d === 'mon,tue,wed,thu,fri' ? 'every weekday'\n    : d === 'sat,sun' ? 'every weekend' : 'every ' + r.days.map((x) => x[0].toUpperCase() + x.slice(1)).join(', ');\n  return `${days} at ${clock(r.time)}`;\n}\n\nconst text = str(body.text).replace(/^(to|that)\\s+/i, '').slice(0, 200);\nconst time = parseTime(body.time), days = parseDays(body.days);\nif (!text) return [{ json: { ok: false, say: 'What should the routine remind you about?' } }];\nif (!time) return [{ json: { ok: false, say: 'I need a time, like 9:30 or 6 pm.' } }];\nif (!days.length) return [{ json: { ok: false, say: 'On which days? Say every day, weekdays, weekends or the day names.' } }];\nif (sd.items.length >= 50) return [{ json: { ok: false, say: 'You already have 50 routines. Remove one first.' } }];\nconst r = { id: sd.next++, text, time, days };\nsd.items.push(r);\nreturn [{ json: { ok: true, routine: r, say: `OK. ${when(r)[0].toUpperCase() + when(r).slice(1)}, I'll remind you to ${text}.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "37232da3-c00b-5ec4-b166-858e1fbca9c1",
+        "name": "Code jarvis-routine-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "9b5485a2-3434-51d5-a2b5-a0f8b1a99ab4",
+        "name": "Respond jarvis-routine-add",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-routines",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "e163bcba-36e8-57da-9319-951ff26b3862",
+        "name": "Webhook jarvis-routines",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          220
+        ],
+        "webhookId": "97f037e6-e721-559c-97f8-817860fb35ef",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nfunction parseDays(s) {\n  s = str(s).toLowerCase();\n  if (!s || /daily|every ?day|all|each day/.test(s)) return DAYS.slice();\n  if (/weekday|work ?day/.test(s)) return DAYS.slice(0, 5);\n  if (/weekend/.test(s)) return ['sat', 'sun'];\n  return DAYS.filter((d) => new RegExp('\\\\b' + d).test(s));\n}\nconst clock = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };\nfunction when(r) {\n  const d = r.days.join(',');\n  const days = d === DAYS.join(',') ? 'every day' : d === 'mon,tue,wed,thu,fri' ? 'every weekday'\n    : d === 'sat,sun' ? 'every weekend' : 'every ' + r.days.map((x) => x[0].toUpperCase() + x.slice(1)).join(', ');\n  return `${days} at ${clock(r.time)}`;\n}\n\nif (!sd.items.length) return [{ json: { ok: true, routines: [], say: 'You have no routines.' } }];\nreturn [{ json: { ok: true, routines: sd.items,\n  say: 'Your routines: ' + sd.items.map((r) => `number ${r.id}, ${when(r)}: ${r.text}`).join('; ') + '.' } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "cbaba981-5897-5c0d-8567-bcee3d135b29",
+        "name": "Code jarvis-routines",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "a2af8d0f-2d6a-5aa1-8f20-d31200a01e0c",
+        "name": "Respond jarvis-routines",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-routine-remove",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "4acf3ec6-6fd4-5de2-84ab-91c385a8957d",
+        "name": "Webhook jarvis-routine-remove",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          440
+        ],
+        "webhookId": "528f7711-de9c-51e5-b6e9-b0e034fe13a1",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nfunction parseDays(s) {\n  s = str(s).toLowerCase();\n  if (!s || /daily|every ?day|all|each day/.test(s)) return DAYS.slice();\n  if (/weekday|work ?day/.test(s)) return DAYS.slice(0, 5);\n  if (/weekend/.test(s)) return ['sat', 'sun'];\n  return DAYS.filter((d) => new RegExp('\\\\b' + d).test(s));\n}\nconst clock = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };\nfunction when(r) {\n  const d = r.days.join(',');\n  const days = d === DAYS.join(',') ? 'every day' : d === 'mon,tue,wed,thu,fri' ? 'every weekday'\n    : d === 'sat,sun' ? 'every weekend' : 'every ' + r.days.map((x) => x[0].toUpperCase() + x.slice(1)).join(', ');\n  return `${days} at ${clock(r.time)}`;\n}\n\nconst n = parseInt(str(body.number).replace(/\\D/g, ''), 10);\nconst i = sd.items.findIndex((r) => r.id === n);\nif (i < 0) return [{ json: { ok: false, say: `There's no routine number ${str(body.number)}.` } }];\nconst [r] = sd.items.splice(i, 1);\nreturn [{ json: { ok: true, say: `Removed the routine to ${r.text}, ${when(r)}.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "8ba1e4a2-93b9-541c-83a6-2005986c24d6",
+        "name": "Code jarvis-routine-remove",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "fdc23314-81a9-5873-a20d-33079185a56e",
+        "name": "Respond jarvis-routine-remove",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 1
+              }
+            ]
+          }
+        },
+        "id": "1dee9d7e-dea5-5768-9c52-7788db92ccb0",
+        "name": "Every minute",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst str = (v) => String(v ?? '').trim();\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nfunction parseDays(s) {\n  s = str(s).toLowerCase();\n  if (!s || /daily|every ?day|all|each day/.test(s)) return DAYS.slice();\n  if (/weekday|work ?day/.test(s)) return DAYS.slice(0, 5);\n  if (/weekend/.test(s)) return ['sat', 'sun'];\n  return DAYS.filter((d) => new RegExp('\\\\b' + d).test(s));\n}\nconst clock = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };\nfunction when(r) {\n  const d = r.days.join(',');\n  const days = d === DAYS.join(',') ? 'every day' : d === 'mon,tue,wed,thu,fri' ? 'every weekday'\n    : d === 'sat,sun' ? 'every weekend' : 'every ' + r.days.map((x) => x[0].toUpperCase() + x.slice(1)).join(', ');\n  return `${days} at ${clock(r.time)}`;\n}\n\nconst key = $now.toFormat('yyyy-MM-dd HH:mm'), hhmm = $now.toFormat('HH:mm'), dow = $now.toFormat('ccc').toLowerCase();\nconst due = sd.items.filter((r) => r.time === hhmm && r.days.includes(dow) && r.last !== key);\ndue.forEach((r) => { r.last = key; });\nreturn due.map((r) => ({ json: { text: `Reminder: ${r.text}.` } }));"
+        },
+        "id": "c43ed363-8a25-552d-b315-ff4f94ad94bb",
+        "name": "Check (minute)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "18eccf46-52d8-5005-ae96-9d61a0ed65ba",
+        "name": "Tell JARVIS (Check (minute))",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          480,
+          660
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Check (minute)').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "22965a33-c252-5e16-90a7-7e3371ed609d",
+        "name": "Phone instead (Check (minute))",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          780
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-routine-add": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-routine-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-routine-add": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-routine-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-routines": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-routines",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-routines": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-routines",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-routine-remove": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-routine-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-routine-remove": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-routine-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every minute": {
+        "main": [
+          [
+            {
+              "node": "Check (minute)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check (minute)": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Check (minute))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Check (minute))": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Check (minute))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "saveDataSuccessExecution": "none",
+      "saveManualExecutions": false
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

@@ -3,15 +3,17 @@ and checks that the sample workflow files match the catalogue."""
 
 import asyncio
 import json
+import re
 
 import httpx
 import pytest
 
+from config.permissions import Risk
 from core.router import plan
 from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer, clean_text
-from integrations.n8n import (CATALOG_FILE, TOKEN_HEADER, WORKFLOW_DIR, N8nClient, Workflow, build_n8n_tools,
-                              create_token, find_workflow, load_catalog, load_token)
+from integrations.n8n import (CATALOG_FILE, TOKEN_HEADER, WORKFLOW_DIR, N8nClient, RunArgs, Workflow,
+                              build_n8n_tools, create_token, find_workflow, load_catalog, load_token)
 from security.audit_logger import AuditLogger
 from security.permission_manager import PermissionManager
 from tests.fakes import FakeApprover
@@ -249,27 +251,59 @@ async def test_orchestrator_shows_notifications_but_never_runs_them(tmp_path):
 
 def test_catalogue_matches_the_workflow_files():
     catalog = load_catalog(CATALOG_FILE)
-    assert {"ping", "text_stats", "reminder", "morning_hello"} <= set(catalog)
-    ids = set()
+    assert {"ping", "text_stats", "reminder", "weather", "news", "routine_add", "watch_add", "alert_add",
+            "health", "phone", "morning_briefing"} <= set(catalog)
+    by_file: dict[str, list] = {}
     for wf in catalog.values():
-        data = json.loads((WORKFLOW_DIR / wf.file).read_text(encoding="utf-8"))[0]
+        by_file.setdefault(wf.file, []).append(wf)
+    ids = set()
+    for file, entries in by_file.items():
+        data = json.loads((WORKFLOW_DIR / file).read_text(encoding="utf-8"))[0]
         assert data["id"].startswith("jarvis") and len(data["id"]) == 16 and data["id"] not in ids
         ids.add(data["id"])
-        assert data["name"] == wf.title and data["active"] is False
-        hooks = [n for n in data["nodes"] if n["type"] == "n8n-nodes-base.webhook"]
-        if wf.runnable:
-            assert len(hooks) == 1 and hooks[0]["parameters"]["path"] == wf.path
-            assert hooks[0]["parameters"]["authentication"] == "headerAuth"     # every webhook checks the token
-            assert hooks[0]["credentials"]["httpHeaderAuth"]["id"] == "jarvisToken00001"
-        else:
-            assert not hooks
+        assert data["active"] is False
+        hooks = {n["parameters"]["path"]: n for n in data["nodes"] if n["type"] == "n8n-nodes-base.webhook"}
+        assert set(hooks) == {wf.path for wf in entries if wf.runnable}      # one webhook per catalogue entry
+        for hook in hooks.values():
+            assert hook["parameters"]["authentication"] == "headerAuth"      # every webhook checks the token
+            assert hook["credentials"]["httpHeaderAuth"]["id"] == "jarvisToken00001"
         for n in data["nodes"]:
             if n["type"] == "n8n-nodes-base.httpRequest":                    # only ever calls JARVIS's inbox
                 assert n["parameters"]["url"] == "__JARVIS_INBOX__/notify"
                 assert n["credentials"]["httpHeaderAuth"]["id"] == "jarvisToken00001"
+            if n["type"] == "n8n-nodes-base.code":
+                code = n["parameters"]["jsCode"]
+                # the only outside hosts the workflows talk to: keyless public data, and ntfy when switched on
+                hosts = set(re.findall(r"https?://([a-z0-9.-]+)", code))
+                assert hosts <= {"geocoding-api.open-meteo.com", "api.open-meteo.com", "api.frankfurter.dev",
+                                 "api.coingecko.com", "news.google.com", "ntfy.sh", "host.docker.internal",
+                                 "www.gstatic.com"}, hosts
         names = {n["name"] for n in data["nodes"]}
         assert set(data["connections"]) <= names
-        assert all(c["node"] in names for v in data["connections"].values() for c in v["main"][0])
+        assert all(c["node"] in names for v in data["connections"].values() for out in v["main"] for c in out)
+    # background checks don't fill n8n's database with a run every minute
+    for file in ("routines.json", "watch.json", "alerts.json", "health.json"):
+        assert json.loads((WORKFLOW_DIR / file).read_text(encoding="utf-8"))[0]["settings"]["saveDataSuccessExecution"] == "none"
+
+
+def test_the_workflow_files_are_what_build_py_makes(tmp_path, monkeypatch):
+    """Nobody edited a generated file by hand (or forgot to rerun build.py)."""
+    from integrations.workflows import build
+    monkeypatch.setattr(build, "OUT", tmp_path)
+    for make in build.ALL:
+        make()
+    for f in tmp_path.glob("*.json"):
+        assert f.read_text(encoding="utf-8") == (WORKFLOW_DIR / f.name).read_text(encoding="utf-8"), f.name
+
+
+def test_url_inputs_refuse_local_pages():
+    catalog = load_catalog(CATALOG_FILE)
+    tool = build_n8n_tools(N8nClient("http://127.0.0.1:5678", TOKEN), catalog)[1]
+    check = lambda url: asyncio.run(tool.precheck(RunArgs(name="watch_add", inputs={"url": url})))
+    assert check("http://192.168.1.1/admin")[0] == Risk.FORBIDDEN
+    assert check("http://localhost:8766/notify")[0] == Risk.FORBIDDEN
+    assert check("file:///C:/Windows")[0] == Risk.FORBIDDEN
+    assert check("https://example.com/shop") is None
 
 
 # ---------------------------------------------------------------- router
@@ -284,3 +318,20 @@ def test_catalogue_matches_the_workflow_files():
 def test_router_n8n_shortcuts(text, expected):
     p = plan(text)
     assert p is not None and [(a.tool, a.args) for a in p.actions] == expected
+
+
+@pytest.mark.anyio
+async def test_a_failed_data_service_is_marked_so_jarvis_can_search_instead(tmp_path):
+    def answer(req):
+        return httpx.Response(200, json={"ok": False, "error": True, "say": "That data service is busy."})
+    client = N8nClient("http://127.0.0.1:5678", TOKEN, transport=httpx.MockTransport(answer))
+    tool = build_n8n_tools(client, load_catalog(CATALOG_FILE))[1]
+    busy = await tool.handler(RunArgs(name="crypto_price", inputs={"coin": "btc"}))
+    assert not busy.ok and busy.data["unreachable"] is True
+
+    def bad_request(req):
+        return httpx.Response(200, json={"ok": False, "say": "I couldn't find a place called Qwz."})
+    client = N8nClient("http://127.0.0.1:5678", TOKEN, transport=httpx.MockTransport(bad_request))
+    tool = build_n8n_tools(client, load_catalog(CATALOG_FILE))[1]
+    nowhere = await tool.handler(RunArgs(name="weather", inputs={"place": "Qwz"}))
+    assert not nowhere.ok and nowhere.data["unreachable"] is False and "Qwz" in nowhere.message

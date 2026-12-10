@@ -12,8 +12,8 @@
           "responseMode": "responseNode",
           "options": {}
         },
-        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
-        "name": "Webhook",
+        "id": "84b3eef5-4b37-51ee-919b-b977fb3a17f4",
+        "name": "Webhook jarvis-text-stats",
         "type": "n8n-nodes-base.webhook",
         "typeVersion": 2,
         "position": [
@@ -30,14 +30,14 @@
       },
       {
         "parameters": {
-          "jsCode": "const text = String(($input.first().json.body || {}).text || '');\nconst words = text.match(/[\\p{L}\\p{N}']+/gu) || [];\nconst sentences = text.split(/[.!?]+/).filter(s => s.trim()).length;\nconst stop = new Set(['the','and','that','this','with','from','have','for','are','was','were','you','your','but','not','they','their','them','there','then','than','what','when','which','will','would','could','should','about','into','also','just','been','its','it\\'s']);\nconst counts = {};\nfor (const w of words) { const k = w.toLowerCase(); if (k.length > 3 && !stop.has(k)) counts[k] = (counts[k] || 0) + 1; }\nconst top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);\nconst minutes = Math.max(1, Math.round(words.length / 200));\nconst say = `That text has ${words.length} word${words.length === 1 ? '' : 's'} in ${sentences} sentence${sentences === 1 ? '' : 's'}, about ${minutes} minute${minutes === 1 ? '' : 's'} to read.` + (top.length ? ` Most used words: ${top.slice(0, 3).join(', ')}.` : '');\nreturn [{ json: { ok: true, words: words.length, characters: text.length, sentences, top_words: top, say } }];"
+          "jsCode": "try {\nconst text = String(($input.first().json.body || {}).text || '');\nconst words = text.match(/[\\p{L}\\p{N}']+/gu) || [];\nconst sentences = text.split(/[.!?]+/).filter(s => s.trim()).length;\nconst stop = new Set(['the','and','that','this','with','from','have','for','are','was','were','you','your','but','not',\n  'they','their','them','there','then','than','what','when','which','will','would','could','should','about','into',\n  'also','just','been','its',\"it's\"]);\nconst counts = {};\nfor (const w of words) { const k = w.toLowerCase(); if (k.length > 3 && !stop.has(k)) counts[k] = (counts[k] || 0) + 1; }\nconst top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);\nconst minutes = Math.max(1, Math.round(words.length / 200));\nconst plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;\nconst say = `That text has ${plural(words.length, 'word')} in ${plural(sentences, 'sentence')}, about ${plural(minutes, 'minute')} to read.`\n  + (top.length ? ` Most used words: ${top.slice(0, 3).join(', ')}.` : '');\nreturn [{ json: { ok: true, words: words.length, characters: text.length, sentences, top_words: top, say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
         },
-        "id": "fe21c35d-3753-5585-a9a6-4b7610c00680",
-        "name": "Count",
+        "id": "281ad583-6a11-522a-8379-5624ba739c36",
+        "name": "Code jarvis-text-stats",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          220,
+          240,
           0
         ]
       },
@@ -46,33 +46,33 @@
           "respondWith": "firstIncomingItem",
           "options": {}
         },
-        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
-        "name": "Respond",
+        "id": "3e37246f-8da3-53b9-8f27-e1fb93ccc407",
+        "name": "Respond jarvis-text-stats",
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1.1,
         "position": [
-          440,
+          480,
           0
         ]
       }
     ],
     "connections": {
-      "Webhook": {
+      "Webhook jarvis-text-stats": {
         "main": [
           [
             {
-              "node": "Count",
+              "node": "Code jarvis-text-stats",
               "type": "main",
               "index": 0
             }
           ]
         ]
       },
-      "Count": {
+      "Code jarvis-text-stats": {
         "main": [
           [
             {
-              "node": "Respond",
+              "node": "Respond jarvis-text-stats",
               "type": "main",
               "index": 0
             }

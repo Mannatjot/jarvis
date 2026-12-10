@@ -26,7 +26,7 @@ class _Strict(BaseModel):
 class OllamaSettings(_Strict):
     url: str = "http://127.0.0.1:11434"
     model: str = "qwen2.5:7b"
-    num_ctx: int = Field(4096, ge=512, le=32768)
+    num_ctx: int = Field(8192, ge=512, le=32768)
     temperature: float = Field(0.3, ge=0.0, le=2.0)
     keep_alive: str = "10m"
     connect_timeout: float = Field(3.0, gt=0)
@@ -98,6 +98,11 @@ class N8nSettings(_Strict):
     inbox_port: int = Field(8766, ge=1024, le=65535)   # n8n -> JARVIS notifications, on 127.0.0.1 only
     timeout: float = Field(30.0, gt=0)
     allow_remote: bool = False
+    home_place: str = ""                     # your city, for "what's the weather" and the briefing
+    country: str = ""                        # news region, e.g. IN; "" = from Windows' region setting
+    currency: str = ""                       # e.g. INR; "" = from the country
+    briefing_time: str = Field("", pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")   # "07:30" = spoken briefing daily
+    phone: bool = False                      # push notifications to your phone through ntfy.sh
 
     @model_validator(mode="after")
     def _local_only(self) -> "N8nSettings":

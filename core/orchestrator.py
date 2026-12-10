@@ -16,7 +16,7 @@ from config.settings import Settings
 from core.agent import Agent, EventSink
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient
-from core.router import Router, web_question
+from core.router import Router, info_request, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer
@@ -123,6 +123,12 @@ class Orchestrator:
         answer = await self.router.handle(text)
         if answer is not None:
             return "router", answer
+        # weather, crypto, exchange rates, news, briefing: an n8n workflow answers from a proper data
+        # source in about a second. If n8n or its data service is down, it goes on to a web search.
+        if self.settings.n8n.enabled and (info := info_request(text)):
+            result = await self.registry.execute(*info, "user")
+            if not result.data.get("unreachable"):
+                return "n8n", result.message
         q = web_question(text)                 # fresh facts: search first, then the model answers from it
         return "agent", await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
 

@@ -1,0 +1,381 @@
+[
+  {
+    "id": "jarvisInfo000001",
+    "name": "JARVIS Info",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-weather",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "4c7fd37e-fcc0-5d79-bcc2-a0f6c1e63475",
+        "name": "Webhook jarvis-weather",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "5c6c2f9b-57a0-5925-892e-5c6a206b1a72",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst WMO = {0:'clear sky',1:'mainly clear',2:'partly cloudy',3:'overcast',45:'fog',48:'icy fog',51:'light drizzle',\n  53:'drizzle',55:'heavy drizzle',56:'freezing drizzle',57:'freezing drizzle',61:'light rain',63:'rain',65:'heavy rain',\n  66:'freezing rain',67:'freezing rain',71:'light snow',73:'snow',75:'heavy snow',77:'snow grains',80:'light showers',\n  81:'showers',82:'heavy showers',85:'snow showers',86:'heavy snow showers',95:'thunderstorms',96:'thunderstorms with hail',\n  99:'thunderstorms with heavy hail'};\nasync function weather(place) {\n  const geo = await http({ url: 'https://geocoding-api.open-meteo.com/v1/search',\n                           qs: { name: place, count: 1, language: 'en', format: 'json' }, json: true });\n  const g = (geo.results || [])[0];\n  if (!g) return { ok: false, say: `I couldn't find a place called ${place}.` };\n  const w = await http({ url: 'https://api.open-meteo.com/v1/forecast', json: true, qs: {\n    latitude: g.latitude, longitude: g.longitude, timezone: 'auto', forecast_days: 2,\n    current: 'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m',\n    daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code' } });\n  const c = w.current, d = w.daily;\n  const say = `In ${g.name} it's ${r0(c.temperature_2m)}°C, feels like ${r0(c.apparent_temperature)}, ` +\n    `${WMO[c.weather_code] || 'mixed'}, humidity ${c.relative_humidity_2m}%. ` +\n    `Today ${r0(d.temperature_2m_max[0])}° high and ${r0(d.temperature_2m_min[0])}° low, ` +\n    `${d.precipitation_probability_max[0] ?? 0}% chance of rain. ` +\n    `Tomorrow ${WMO[d.weather_code[1]] || 'mixed'}, ${r0(d.temperature_2m_max[1])}° and ${r0(d.temperature_2m_min[1])}°.`;\n  return { ok: true, place: [g.name, g.admin1, g.country].filter(Boolean).join(', '),\n           current: c, daily: d, source: 'Open-Meteo', say };\n}\n\nconst place = str(body.place) || HOME;\nif (!place) return [{ json: { ok: false, say: \"Which place? Tell me a city, or set home_place under [n8n] in JARVIS's settings.\" } }];\nreturn [{ json: await weather(place) }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "3388a69e-3808-5d05-9975-3a506a6c8416",
+        "name": "Code jarvis-weather",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "7c604cc0-ac33-5950-8e94-a6ddf052c988",
+        "name": "Respond jarvis-weather",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-exchange-rate",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "21547cf2-06c6-5d5c-ba92-ca5b61906972",
+        "name": "Webhook jarvis-exchange-rate",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          220
+        ],
+        "webhookId": "0f4d4359-cd7e-582c-acf1-3a5f1128ccdc",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst CUR_NAMES = {dollar:'USD',dollars:'USD',usd:'USD',buck:'USD',bucks:'USD',rupee:'INR',rupees:'INR',inr:'INR',rs:'INR',\n  euro:'EUR',euros:'EUR',eur:'EUR',pound:'GBP',pounds:'GBP',gbp:'GBP',sterling:'GBP',yen:'JPY',jpy:'JPY',yuan:'CNY',\n  renminbi:'CNY',cny:'CNY',franc:'CHF',francs:'CHF',chf:'CHF',dirham:'AED',aed:'AED',riyal:'SAR',sar:'SAR',\n  ringgit:'MYR',won:'KRW',baht:'THB',peso:'MXN',pesos:'MXN',real:'BRL',rand:'ZAR',lira:'TRY',ruble:'RUB'};\nconst curCode = (s) => { const k = str(s).toLowerCase().replace(/[^a-z]/g, ''); return CUR_NAMES[k] || k.toUpperCase(); };\nasync function fxRate(from, to) {\n  const r = await http({ url: 'https://api.frankfurter.dev/v1/latest', qs: { base: from, symbols: to }, json: true });\n  return { rate: (r.rates || {})[to], date: r.date };\n}\n\nconst from = curCode(body.from || 'USD'), to = curCode(body.to || CURRENCY);\nconst amount = Number(str(body.amount).replace(/,/g, '') || 1);\nif (!Number.isFinite(amount) || amount <= 0) return [{ json: { ok: false, say: 'How much should I convert?' } }];\nconst { rate, date } = await fxRate(from, to);\nif (!rate) return [{ json: { ok: false, say: `I don't have a rate from ${from} to ${to}.` } }];\nconst say = `${money(amount, from)} is ${money(amount * rate, to)}` + (amount !== 1 ? ` (1 ${from} = ${rate} ${to})` : '')\n  + `, European Central Bank rate of ${date}.`;\nreturn [{ json: { ok: true, from, to, amount, rate, result: amount * rate, date, source: 'Frankfurter (ECB)', say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "70d7099b-4488-5731-8209-31ef3061d883",
+        "name": "Code jarvis-exchange-rate",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "1578499d-788d-5160-861c-c82c614dbabf",
+        "name": "Respond jarvis-exchange-rate",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-crypto-price",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "b74ebbba-f5b1-568a-a76f-b41e3f4dea24",
+        "name": "Webhook jarvis-crypto-price",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          440
+        ],
+        "webhookId": "0f452e36-9f84-5a87-8b53-1214452435da",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst COINS = {btc:'bitcoin',bitcoin:'bitcoin',eth:'ethereum',ether:'ethereum',ethereum:'ethereum',sol:'solana',\n  solana:'solana',doge:'dogecoin',dogecoin:'dogecoin',xrp:'ripple',ripple:'ripple',ada:'cardano',cardano:'cardano',\n  bnb:'binancecoin',ltc:'litecoin',litecoin:'litecoin',dot:'polkadot',polkadot:'polkadot',usdt:'tether',tether:'tether',\n  trx:'tron',tron:'tron',ton:'the-open-network',shib:'shiba-inu',avax:'avalanche-2',link:'chainlink',\n  matic:'polygon-ecosystem-token',polygon:'polygon-ecosystem-token',pepe:'pepe'};\nasync function coinId(name) {\n  const k = str(name).toLowerCase();\n  if (COINS[k]) return { id: COINS[k], name: k.length <= 5 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1) };\n  const s = await http({ url: 'https://api.coingecko.com/api/v3/search', qs: { query: k }, json: true });\n  const c = (s.coins || [])[0];\n  return c ? { id: c.id, name: c.name } : null;\n}\nasync function coinPrices(ids, cur) {\n  return await http({ url: 'https://api.coingecko.com/api/v3/simple/price', json: true,\n                      qs: { ids: ids.join(','), vs_currencies: cur, include_24hr_change: 'true' } });\n}\n\nconst coin = await coinId(body.coin || 'bitcoin');\nif (!coin) return [{ json: { ok: false, say: `I don't know a coin called ${str(body.coin)}.` } }];\nconst cur = str(body.currency).toLowerCase() || CURRENCY;\nconst curs = [...new Set([cur, 'usd'])];\nconst p = (await coinPrices([coin.id], curs.join(',')))[coin.id];\nif (!p || p[cur] === undefined) return [{ json: { ok: false, say: `I couldn't get a price for ${coin.name}.` } }];\nconst ch = p[`${cur}_24h_change`];\nconst also = cur !== 'usd' && p.usd !== undefined ? ` (${money(p.usd, 'usd')})` : '';\nconst say = `${coin.name} is ${money(p[cur], cur)}${also}` + (ch !== undefined ? `, ${ch >= 0 ? 'up' : 'down'} ${Math.abs(ch).toFixed(1)}% in 24 hours` : '') + ', from CoinGecko.';\nreturn [{ json: { ok: true, coin: coin.id, prices: p, source: 'CoinGecko', say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "0012146a-5b98-5b7a-abaa-6ff0ae338214",
+        "name": "Code jarvis-crypto-price",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "029257f7-7c26-5fd1-b686-808cbb240f85",
+        "name": "Respond jarvis-crypto-price",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-news",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "170e37d3-1482-504b-aa27-7b8aa7f6bf3c",
+        "name": "Webhook jarvis-news",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          660
+        ],
+        "webhookId": "48514187-ab5c-56db-8252-fdd58c31d9b8",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst decode = (s) => s.replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<')\n  .replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;|&apos;/g, \"'\").replace(/<[^>]+>/g, '').trim();\nconst tag = (xml, t) => { const m = xml.match(new RegExp(`<${t}[^>]*>([\\\\s\\\\S]*?)</${t}>`)); return m ? decode(m[1]) : ''; };\nasync function news(topic, n) {\n  const qs = { hl: `en-${COUNTRY}`, gl: COUNTRY, ceid: `${COUNTRY}:en` };\n  if (topic) qs.q = `${topic} when:2d`;\n  const xml = String(await http({ url: topic ? 'https://news.google.com/rss/search' : 'https://news.google.com/rss', qs }));\n  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/g)].slice(0, n).map((m) => {\n    const source = tag(m[1], 'source'), title = tag(m[1], 'title');\n    const t = source && title.endsWith(' - ' + source) ? title.slice(0, -(source.length + 3)) : title;\n    return { title: t.replace(/[\\s.]+$/, ''),\n             source, link: tag(m[1], 'link'), date: tag(m[1], 'pubDate') };\n  });\n}\n\nconst topic = str(body.topic).slice(0, 100);\nconst items = await news(topic, 5);\nif (!items.length) return [{ json: { ok: false, say: `I found no recent news${topic ? ' about ' + topic : ''}.` } }];\nconst say = (topic ? `Latest on ${topic}: ` : 'Top headlines: ') + items.map((i) => `${i.title} (${i.source}).`).join(' ');\nreturn [{ json: { ok: true, topic, items, source: 'Google News', say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "df364131-5e9a-5cca-a06a-4dd34decc54f",
+        "name": "Code jarvis-news",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "3417d368-1c1c-5751-9d9f-e5f194c9a926",
+        "name": "Respond jarvis-news",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-briefing",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "99163929-11d2-5135-98a5-629459a07fc1",
+        "name": "Webhook jarvis-briefing",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          880
+        ],
+        "webhookId": "7df75933-9685-5b52-bc51-d9828285ca16",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst WMO = {0:'clear sky',1:'mainly clear',2:'partly cloudy',3:'overcast',45:'fog',48:'icy fog',51:'light drizzle',\n  53:'drizzle',55:'heavy drizzle',56:'freezing drizzle',57:'freezing drizzle',61:'light rain',63:'rain',65:'heavy rain',\n  66:'freezing rain',67:'freezing rain',71:'light snow',73:'snow',75:'heavy snow',77:'snow grains',80:'light showers',\n  81:'showers',82:'heavy showers',85:'snow showers',86:'heavy snow showers',95:'thunderstorms',96:'thunderstorms with hail',\n  99:'thunderstorms with heavy hail'};\nasync function weather(place) {\n  const geo = await http({ url: 'https://geocoding-api.open-meteo.com/v1/search',\n                           qs: { name: place, count: 1, language: 'en', format: 'json' }, json: true });\n  const g = (geo.results || [])[0];\n  if (!g) return { ok: false, say: `I couldn't find a place called ${place}.` };\n  const w = await http({ url: 'https://api.open-meteo.com/v1/forecast', json: true, qs: {\n    latitude: g.latitude, longitude: g.longitude, timezone: 'auto', forecast_days: 2,\n    current: 'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m',\n    daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code' } });\n  const c = w.current, d = w.daily;\n  const say = `In ${g.name} it's ${r0(c.temperature_2m)}°C, feels like ${r0(c.apparent_temperature)}, ` +\n    `${WMO[c.weather_code] || 'mixed'}, humidity ${c.relative_humidity_2m}%. ` +\n    `Today ${r0(d.temperature_2m_max[0])}° high and ${r0(d.temperature_2m_min[0])}° low, ` +\n    `${d.precipitation_probability_max[0] ?? 0}% chance of rain. ` +\n    `Tomorrow ${WMO[d.weather_code[1]] || 'mixed'}, ${r0(d.temperature_2m_max[1])}° and ${r0(d.temperature_2m_min[1])}°.`;\n  return { ok: true, place: [g.name, g.admin1, g.country].filter(Boolean).join(', '),\n           current: c, daily: d, source: 'Open-Meteo', say };\n}\n\nconst decode = (s) => s.replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<')\n  .replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;|&apos;/g, \"'\").replace(/<[^>]+>/g, '').trim();\nconst tag = (xml, t) => { const m = xml.match(new RegExp(`<${t}[^>]*>([\\\\s\\\\S]*?)</${t}>`)); return m ? decode(m[1]) : ''; };\nasync function news(topic, n) {\n  const qs = { hl: `en-${COUNTRY}`, gl: COUNTRY, ceid: `${COUNTRY}:en` };\n  if (topic) qs.q = `${topic} when:2d`;\n  const xml = String(await http({ url: topic ? 'https://news.google.com/rss/search' : 'https://news.google.com/rss', qs }));\n  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/g)].slice(0, n).map((m) => {\n    const source = tag(m[1], 'source'), title = tag(m[1], 'title');\n    const t = source && title.endsWith(' - ' + source) ? title.slice(0, -(source.length + 3)) : title;\n    return { title: t.replace(/[\\s.]+$/, ''),\n             source, link: tag(m[1], 'link'), date: tag(m[1], 'pubDate') };\n  });\n}\n\nasync function briefing() {\n  const now = $now;\n  const part = now.hour < 12 ? 'Good morning' : now.hour < 17 ? 'Good afternoon' : 'Good evening';\n  const parts = [`${part}. It's ${now.toFormat('cccc d LLLL')}.`];\n  if (HOME) {\n    try { const w = await weather(HOME); if (w.ok) parts.push(w.say); } catch (e) { parts.push(\"I couldn't get the weather.\"); }\n  }\n  try {\n    const items = await news('', 4);\n    const end = (t) => /[.!?…]$/.test(t) ? t : t + '.';\n    if (items.length) parts.push('Top headlines: ' + items.map((i) => end(i.title)).join(' '));\n  } catch (e) { parts.push(\"I couldn't get the headlines.\"); }\n  return parts.join(' ');\n}\n\nreturn [{ json: { ok: true, say: await briefing() } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "43bb9c52-0cad-51b2-ae97-23789cabb605",
+        "name": "Code jarvis-briefing",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          880
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "123e496f-6c7d-579f-908c-f360cf0806a4",
+        "name": "Respond jarvis-briefing",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          880
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-weather": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-weather",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-weather": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-weather",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-exchange-rate": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-exchange-rate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-exchange-rate": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-exchange-rate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-crypto-price": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-crypto-price",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-crypto-price": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-crypto-price",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-news": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-news",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-news": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-news",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-briefing": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-briefing",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-briefing": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-briefing",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

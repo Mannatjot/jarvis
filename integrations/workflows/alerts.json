@@ -1,0 +1,346 @@
+[
+  {
+    "id": "jarvisAlerts0001",
+    "name": "JARVIS Price Alerts",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-alert-add",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "a8920ce4-08c9-5628-ba90-18109471ee87",
+        "name": "Webhook jarvis-alert-add",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "c4c94680-1063-5b3e-b892-aff9df9339d2",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst CUR_NAMES = {dollar:'USD',dollars:'USD',usd:'USD',buck:'USD',bucks:'USD',rupee:'INR',rupees:'INR',inr:'INR',rs:'INR',\n  euro:'EUR',euros:'EUR',eur:'EUR',pound:'GBP',pounds:'GBP',gbp:'GBP',sterling:'GBP',yen:'JPY',jpy:'JPY',yuan:'CNY',\n  renminbi:'CNY',cny:'CNY',franc:'CHF',francs:'CHF',chf:'CHF',dirham:'AED',aed:'AED',riyal:'SAR',sar:'SAR',\n  ringgit:'MYR',won:'KRW',baht:'THB',peso:'MXN',pesos:'MXN',real:'BRL',rand:'ZAR',lira:'TRY',ruble:'RUB'};\nconst curCode = (s) => { const k = str(s).toLowerCase().replace(/[^a-z]/g, ''); return CUR_NAMES[k] || k.toUpperCase(); };\nasync function fxRate(from, to) {\n  const r = await http({ url: 'https://api.frankfurter.dev/v1/latest', qs: { base: from, symbols: to }, json: true });\n  return { rate: (r.rates || {})[to], date: r.date };\n}\n\nconst COINS = {btc:'bitcoin',bitcoin:'bitcoin',eth:'ethereum',ether:'ethereum',ethereum:'ethereum',sol:'solana',\n  solana:'solana',doge:'dogecoin',dogecoin:'dogecoin',xrp:'ripple',ripple:'ripple',ada:'cardano',cardano:'cardano',\n  bnb:'binancecoin',ltc:'litecoin',litecoin:'litecoin',dot:'polkadot',polkadot:'polkadot',usdt:'tether',tether:'tether',\n  trx:'tron',tron:'tron',ton:'the-open-network',shib:'shiba-inu',avax:'avalanche-2',link:'chainlink',\n  matic:'polygon-ecosystem-token',polygon:'polygon-ecosystem-token',pepe:'pepe'};\nasync function coinId(name) {\n  const k = str(name).toLowerCase();\n  if (COINS[k]) return { id: COINS[k], name: k.length <= 5 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1) };\n  const s = await http({ url: 'https://api.coingecko.com/api/v3/search', qs: { query: k }, json: true });\n  const c = (s.coins || [])[0];\n  return c ? { id: c.id, name: c.name } : null;\n}\nasync function coinPrices(ids, cur) {\n  return await http({ url: 'https://api.coingecko.com/api/v3/simple/price', json: true,\n                      qs: { ids: ids.join(','), vs_currencies: cur, include_24hr_change: 'true' } });\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst describe = (a) => `${a.label} ${a.direction} ${money(a.price, a.currency)}`;\nasync function currentPrices(items) {\n  const prices = {};\n  const coins = items.filter((a) => a.kind === 'coin');\n  if (coins.length) {\n    const p = await coinPrices([...new Set(coins.map((a) => a.coin))], [...new Set(coins.map((a) => a.currency))].join(','));\n    for (const a of coins) prices[a.id] = (p[a.coin] || {})[a.currency];\n  }\n  for (const a of items.filter((x) => x.kind === 'fx')) {\n    try { prices[a.id] = (await fxRate(a.from, a.currency.toUpperCase())).rate; } catch (e) {}\n  }\n  return prices;\n}\n\nconst asset = str(body.asset), direction = /below|under|less|drop|fall|down/i.test(str(body.direction)) ? 'below' : 'above';\nconst price = Number(str(body.price).replace(/[,\\s]/g, ''));\nif (!asset || !Number.isFinite(price) || price <= 0) return [{ json: { ok: false, say: 'Tell me what to watch and the price, like bitcoin below 45000.' } }];\nif (sd.items.length >= 30) return [{ json: { ok: false, say: 'You already have 30 price alerts. Remove one first.' } }];\nlet pair = asset.toLowerCase().match(/^([a-z]+)\\s*(?:\\/|to|in)\\s*([a-z]+)$/);\nconst one = asset.toLowerCase().replace(/^the\\s+/, '');\nif (!pair && CUR_NAMES[one.replace(/[^a-z]/g, '')] && !COINS[one]) pair = [one, one, CURRENCY];   // \"the dollar\"\nlet a;\nif (pair && curCode(pair[1]).length === 3 && curCode(pair[2]).length === 3 && !COINS[pair[1]]) {\n  a = { kind: 'fx', from: curCode(pair[1]), currency: curCode(pair[2]).toLowerCase(), label: `${curCode(pair[1])} to ${curCode(pair[2])}` };\n} else {\n  const coin = await coinId(asset);\n  if (!coin) return [{ json: { ok: false, say: `I don't know what ${asset} is.` } }];\n  a = { kind: 'coin', coin: coin.id, currency: str(body.currency).toLowerCase() ? curCode(body.currency).toLowerCase() : CURRENCY, label: coin.name };\n}\nObject.assign(a, { id: sd.next, direction, price });\nconst now = (await currentPrices([a]))[a.id];\nif (now === undefined) return [{ json: { ok: false, say: `I couldn't get a price for ${a.label}.` } }];\nif (direction === 'below' ? now < price : now > price)\n  return [{ json: { ok: false, say: `${a.label} is already ${direction} that: it's ${money(now, a.currency)} now.` } }];\nsd.next++;\nsd.items.push(a);\nconst note = a.kind === 'fx' ? ' Exchange rates update once a day.' : '';\nreturn [{ json: { ok: true, alert: a, say: `OK, I'll tell you when ${a.label} goes ${a.direction} ${money(a.price, a.currency)}. It's ${money(now, a.currency)} now.${note}` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "1140ba56-4e1c-5650-ad37-bddab6c14c53",
+        "name": "Code jarvis-alert-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "a9dbee46-4f54-56f6-9606-1e5ed66306f3",
+        "name": "Respond jarvis-alert-add",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-alerts",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "4ff7d0ab-700b-583c-b418-fb013ecf4d25",
+        "name": "Webhook jarvis-alerts",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          220
+        ],
+        "webhookId": "ee876c23-0dd6-5c63-abe5-76ae5cf3e0b7",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst CUR_NAMES = {dollar:'USD',dollars:'USD',usd:'USD',buck:'USD',bucks:'USD',rupee:'INR',rupees:'INR',inr:'INR',rs:'INR',\n  euro:'EUR',euros:'EUR',eur:'EUR',pound:'GBP',pounds:'GBP',gbp:'GBP',sterling:'GBP',yen:'JPY',jpy:'JPY',yuan:'CNY',\n  renminbi:'CNY',cny:'CNY',franc:'CHF',francs:'CHF',chf:'CHF',dirham:'AED',aed:'AED',riyal:'SAR',sar:'SAR',\n  ringgit:'MYR',won:'KRW',baht:'THB',peso:'MXN',pesos:'MXN',real:'BRL',rand:'ZAR',lira:'TRY',ruble:'RUB'};\nconst curCode = (s) => { const k = str(s).toLowerCase().replace(/[^a-z]/g, ''); return CUR_NAMES[k] || k.toUpperCase(); };\nasync function fxRate(from, to) {\n  const r = await http({ url: 'https://api.frankfurter.dev/v1/latest', qs: { base: from, symbols: to }, json: true });\n  return { rate: (r.rates || {})[to], date: r.date };\n}\n\nconst COINS = {btc:'bitcoin',bitcoin:'bitcoin',eth:'ethereum',ether:'ethereum',ethereum:'ethereum',sol:'solana',\n  solana:'solana',doge:'dogecoin',dogecoin:'dogecoin',xrp:'ripple',ripple:'ripple',ada:'cardano',cardano:'cardano',\n  bnb:'binancecoin',ltc:'litecoin',litecoin:'litecoin',dot:'polkadot',polkadot:'polkadot',usdt:'tether',tether:'tether',\n  trx:'tron',tron:'tron',ton:'the-open-network',shib:'shiba-inu',avax:'avalanche-2',link:'chainlink',\n  matic:'polygon-ecosystem-token',polygon:'polygon-ecosystem-token',pepe:'pepe'};\nasync function coinId(name) {\n  const k = str(name).toLowerCase();\n  if (COINS[k]) return { id: COINS[k], name: k.length <= 5 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1) };\n  const s = await http({ url: 'https://api.coingecko.com/api/v3/search', qs: { query: k }, json: true });\n  const c = (s.coins || [])[0];\n  return c ? { id: c.id, name: c.name } : null;\n}\nasync function coinPrices(ids, cur) {\n  return await http({ url: 'https://api.coingecko.com/api/v3/simple/price', json: true,\n                      qs: { ids: ids.join(','), vs_currencies: cur, include_24hr_change: 'true' } });\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst describe = (a) => `${a.label} ${a.direction} ${money(a.price, a.currency)}`;\nasync function currentPrices(items) {\n  const prices = {};\n  const coins = items.filter((a) => a.kind === 'coin');\n  if (coins.length) {\n    const p = await coinPrices([...new Set(coins.map((a) => a.coin))], [...new Set(coins.map((a) => a.currency))].join(','));\n    for (const a of coins) prices[a.id] = (p[a.coin] || {})[a.currency];\n  }\n  for (const a of items.filter((x) => x.kind === 'fx')) {\n    try { prices[a.id] = (await fxRate(a.from, a.currency.toUpperCase())).rate; } catch (e) {}\n  }\n  return prices;\n}\n\nif (!sd.items.length) return [{ json: { ok: true, alerts: [], say: 'You have no price alerts.' } }];\nreturn [{ json: { ok: true, alerts: sd.items, say: 'Price alerts: ' + sd.items.map((a) => `number ${a.id}, ${describe(a)}`).join('; ') + '.' } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "2c6437bb-9d28-5de8-98b5-91bfb862cb13",
+        "name": "Code jarvis-alerts",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "2c509a29-7d6a-50cc-8200-bc85b9ce6c4c",
+        "name": "Respond jarvis-alerts",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-alert-remove",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "fc6e1612-f5df-52c1-9a81-0b26c1a6fec4",
+        "name": "Webhook jarvis-alert-remove",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          440
+        ],
+        "webhookId": "99fc8596-f22f-5dc6-bc42-f83176d54679",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst CUR_NAMES = {dollar:'USD',dollars:'USD',usd:'USD',buck:'USD',bucks:'USD',rupee:'INR',rupees:'INR',inr:'INR',rs:'INR',\n  euro:'EUR',euros:'EUR',eur:'EUR',pound:'GBP',pounds:'GBP',gbp:'GBP',sterling:'GBP',yen:'JPY',jpy:'JPY',yuan:'CNY',\n  renminbi:'CNY',cny:'CNY',franc:'CHF',francs:'CHF',chf:'CHF',dirham:'AED',aed:'AED',riyal:'SAR',sar:'SAR',\n  ringgit:'MYR',won:'KRW',baht:'THB',peso:'MXN',pesos:'MXN',real:'BRL',rand:'ZAR',lira:'TRY',ruble:'RUB'};\nconst curCode = (s) => { const k = str(s).toLowerCase().replace(/[^a-z]/g, ''); return CUR_NAMES[k] || k.toUpperCase(); };\nasync function fxRate(from, to) {\n  const r = await http({ url: 'https://api.frankfurter.dev/v1/latest', qs: { base: from, symbols: to }, json: true });\n  return { rate: (r.rates || {})[to], date: r.date };\n}\n\nconst COINS = {btc:'bitcoin',bitcoin:'bitcoin',eth:'ethereum',ether:'ethereum',ethereum:'ethereum',sol:'solana',\n  solana:'solana',doge:'dogecoin',dogecoin:'dogecoin',xrp:'ripple',ripple:'ripple',ada:'cardano',cardano:'cardano',\n  bnb:'binancecoin',ltc:'litecoin',litecoin:'litecoin',dot:'polkadot',polkadot:'polkadot',usdt:'tether',tether:'tether',\n  trx:'tron',tron:'tron',ton:'the-open-network',shib:'shiba-inu',avax:'avalanche-2',link:'chainlink',\n  matic:'polygon-ecosystem-token',polygon:'polygon-ecosystem-token',pepe:'pepe'};\nasync function coinId(name) {\n  const k = str(name).toLowerCase();\n  if (COINS[k]) return { id: COINS[k], name: k.length <= 5 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1) };\n  const s = await http({ url: 'https://api.coingecko.com/api/v3/search', qs: { query: k }, json: true });\n  const c = (s.coins || [])[0];\n  return c ? { id: c.id, name: c.name } : null;\n}\nasync function coinPrices(ids, cur) {\n  return await http({ url: 'https://api.coingecko.com/api/v3/simple/price', json: true,\n                      qs: { ids: ids.join(','), vs_currencies: cur, include_24hr_change: 'true' } });\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst describe = (a) => `${a.label} ${a.direction} ${money(a.price, a.currency)}`;\nasync function currentPrices(items) {\n  const prices = {};\n  const coins = items.filter((a) => a.kind === 'coin');\n  if (coins.length) {\n    const p = await coinPrices([...new Set(coins.map((a) => a.coin))], [...new Set(coins.map((a) => a.currency))].join(','));\n    for (const a of coins) prices[a.id] = (p[a.coin] || {})[a.currency];\n  }\n  for (const a of items.filter((x) => x.kind === 'fx')) {\n    try { prices[a.id] = (await fxRate(a.from, a.currency.toUpperCase())).rate; } catch (e) {}\n  }\n  return prices;\n}\n\nconst n = parseInt(str(body.number).replace(/\\D/g, ''), 10);\nconst i = sd.items.findIndex((a) => a.id === n);\nif (i < 0) return [{ json: { ok: false, say: `There's no price alert number ${str(body.number)}.` } }];\nconst [a] = sd.items.splice(i, 1);\nreturn [{ json: { ok: true, say: `Removed the alert for ${describe(a)}.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "eca28135-7e07-5a2f-a985-4b148a38dc25",
+        "name": "Code jarvis-alert-remove",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "5c15ca11-a918-5fdb-976f-8de5ae246117",
+        "name": "Respond jarvis-alert-remove",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 5
+              }
+            ]
+          }
+        },
+        "id": "1ee676d1-9a4e-59c4-bce0-4fea2b298441",
+        "name": "Every 5 minutes",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst CUR_NAMES = {dollar:'USD',dollars:'USD',usd:'USD',buck:'USD',bucks:'USD',rupee:'INR',rupees:'INR',inr:'INR',rs:'INR',\n  euro:'EUR',euros:'EUR',eur:'EUR',pound:'GBP',pounds:'GBP',gbp:'GBP',sterling:'GBP',yen:'JPY',jpy:'JPY',yuan:'CNY',\n  renminbi:'CNY',cny:'CNY',franc:'CHF',francs:'CHF',chf:'CHF',dirham:'AED',aed:'AED',riyal:'SAR',sar:'SAR',\n  ringgit:'MYR',won:'KRW',baht:'THB',peso:'MXN',pesos:'MXN',real:'BRL',rand:'ZAR',lira:'TRY',ruble:'RUB'};\nconst curCode = (s) => { const k = str(s).toLowerCase().replace(/[^a-z]/g, ''); return CUR_NAMES[k] || k.toUpperCase(); };\nasync function fxRate(from, to) {\n  const r = await http({ url: 'https://api.frankfurter.dev/v1/latest', qs: { base: from, symbols: to }, json: true });\n  return { rate: (r.rates || {})[to], date: r.date };\n}\n\nconst COINS = {btc:'bitcoin',bitcoin:'bitcoin',eth:'ethereum',ether:'ethereum',ethereum:'ethereum',sol:'solana',\n  solana:'solana',doge:'dogecoin',dogecoin:'dogecoin',xrp:'ripple',ripple:'ripple',ada:'cardano',cardano:'cardano',\n  bnb:'binancecoin',ltc:'litecoin',litecoin:'litecoin',dot:'polkadot',polkadot:'polkadot',usdt:'tether',tether:'tether',\n  trx:'tron',tron:'tron',ton:'the-open-network',shib:'shiba-inu',avax:'avalanche-2',link:'chainlink',\n  matic:'polygon-ecosystem-token',polygon:'polygon-ecosystem-token',pepe:'pepe'};\nasync function coinId(name) {\n  const k = str(name).toLowerCase();\n  if (COINS[k]) return { id: COINS[k], name: k.length <= 5 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1) };\n  const s = await http({ url: 'https://api.coingecko.com/api/v3/search', qs: { query: k }, json: true });\n  const c = (s.coins || [])[0];\n  return c ? { id: c.id, name: c.name } : null;\n}\nasync function coinPrices(ids, cur) {\n  return await http({ url: 'https://api.coingecko.com/api/v3/simple/price', json: true,\n                      qs: { ids: ids.join(','), vs_currencies: cur, include_24hr_change: 'true' } });\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst describe = (a) => `${a.label} ${a.direction} ${money(a.price, a.currency)}`;\nasync function currentPrices(items) {\n  const prices = {};\n  const coins = items.filter((a) => a.kind === 'coin');\n  if (coins.length) {\n    const p = await coinPrices([...new Set(coins.map((a) => a.coin))], [...new Set(coins.map((a) => a.currency))].join(','));\n    for (const a of coins) prices[a.id] = (p[a.coin] || {})[a.currency];\n  }\n  for (const a of items.filter((x) => x.kind === 'fx')) {\n    try { prices[a.id] = (await fxRate(a.from, a.currency.toUpperCase())).rate; } catch (e) {}\n  }\n  return prices;\n}\n\nif (!sd.items.length) return [];\nlet prices;\ntry { prices = await currentPrices(sd.items); } catch (e) { return []; }\nconst out = [];\nsd.items = sd.items.filter((a) => {\n  const now = prices[a.id];\n  if (now === undefined || !(a.direction === 'below' ? now < a.price : now > a.price)) return true;\n  out.push({ json: { text: `Price alert: ${a.label} is ${money(now, a.currency)}, ${a.direction} your ${money(a.price, a.currency)}.` } });\n  return false;                                  // each alert fires once\n});\nreturn out;"
+        },
+        "id": "d04fb81d-db59-5787-bea6-85e4c0d13a02",
+        "name": "Check (5 minutes)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "3a68c41d-8039-5822-bbf6-0e2a20ed06a3",
+        "name": "Tell JARVIS (Check (5 minutes))",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          480,
+          660
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Check (5 minutes)').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "067ce73a-56d0-57fd-bd57-893630d4ad19",
+        "name": "Phone instead (Check (5 minutes))",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          780
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-alert-add": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-alert-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-alert-add": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-alert-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-alerts": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-alerts",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-alerts": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-alerts",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-alert-remove": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-alert-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-alert-remove": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-alert-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every 5 minutes": {
+        "main": [
+          [
+            {
+              "node": "Check (5 minutes)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check (5 minutes)": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Check (5 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Check (5 minutes))": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Check (5 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "saveDataSuccessExecution": "none",
+      "saveManualExecutions": false
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

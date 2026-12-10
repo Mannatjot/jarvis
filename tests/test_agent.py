@@ -72,7 +72,7 @@ async def test_history_carries_context_and_tool_messages(tmp_path):
     await agent.handle("open spotify")
     await agent.handle("what did you just open?")
     roles = [m["role"] for m in llm.requests[1]["messages"]]
-    assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "system", "user"]   # clock before the turn
 
 
 async def test_ollama_down_returns_message_and_forgets_turn(tmp_path):
@@ -82,3 +82,22 @@ async def test_ollama_down_returns_message_and_forgets_turn(tmp_path):
     agent, _, _ = make(tmp_path, DownLLM())
     assert "Ollama" in await agent.handle("hello")
     assert len(agent.conversation.messages()) == 1          # only the system prompt
+
+
+def test_the_prompt_start_stays_the_same_across_minutes(monkeypatch):
+    """The system rules carry only the date, so Ollama can reuse its work on them; the time is
+    a separate message just before the current turn."""
+    import core.conversation as cv
+    from datetime import datetime as real
+    c = cv.Conversation()
+    c.start_turn("hi")
+    times = iter([real(2026, 12, 10, 9, 0), real(2026, 12, 10, 9, 1)] * 4)
+
+    class Clock(real):
+        @classmethod
+        def now(cls, tz=None):
+            return next(times)
+    monkeypatch.setattr(cv, "datetime", Clock)
+    a, b = c.messages(), c.messages()
+    assert a[0] == b[0] and "Thursday 10 December 2026" in a[0]["content"]
+    assert a[-2]["role"] == "system" and "Current local time" in a[-2]["content"] and a[-1]["role"] == "user"

@@ -66,7 +66,7 @@ async def test_chat_sends_settings_and_returns_text():
     assert r.content == "Hello." and r.tool_calls == []
     assert r.tokens_per_second == pytest.approx(20.0)
     assert seen["stream"] is False and seen["model"] == "qwen2.5:7b"
-    assert seen["options"]["num_ctx"] == 4096 and seen["keep_alive"] == "10m"
+    assert seen["options"]["num_ctx"] == 8192 and seen["keep_alive"] == "10m"
     assert "tools" not in seen
 
 

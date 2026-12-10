@@ -63,7 +63,7 @@ class PermissionManager:
                         escalate_to: Risk | None = None, reason: str = "") -> Decision:
         risk = stricter(policy.risk, escalate_to)
         if risk is Risk.FORBIDDEN:
-            return Decision(False, risk, "denied", f"{tool} is not allowed.")
+            return Decision(False, risk, "denied", f"Not allowed: {reason}" if reason else f"{tool} is not allowed.")
         if source == "llm" and not policy.llm:
             return Decision(False, risk, "denied",
                             f"{tool} can only be used when the user asks for it directly, not by the AI.")

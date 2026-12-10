@@ -28,6 +28,7 @@ from pydantic import Field
 
 from config.permissions import Risk
 from core.tool_registry import Args, NoArgs, Tool, ToolResult
+from tools.browser_backend import is_private_url
 
 log = logging.getLogger(__name__)
 
@@ -70,9 +71,12 @@ class Workflow:
     description: str
     path: str = ""                 # webhook path; "" = scheduled only, JARVIS can't run it
     risk: str = "safe"
-    inputs: dict[str, str] = field(default_factory=dict)      # name -> description; all required
+    inputs: dict[str, str] = field(default_factory=dict)      # name -> description; required
+    optional: dict[str, str] = field(default_factory=dict)    # name -> description; may be left out
+    url_inputs: list[str] = field(default_factory=list)       # web addresses: local ones are refused
     file: str = ""                 # the workflow JSON in integrations/workflows
     timeout: float = 30.0
+    enabled_by: str = ""           # scheduled ones: the [n8n] setting that switches them on
 
     @property
     def runnable(self) -> bool:
@@ -173,7 +177,7 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
 
     def check_inputs(wf: Workflow, inputs: dict) -> str | None:
         inputs = {k: str(v) for k, v in inputs.items()}
-        unknown = sorted(set(inputs) - set(wf.inputs))
+        unknown = sorted(set(inputs) - set(wf.inputs) - set(wf.optional))
         missing = [k for k in wf.inputs if not str(inputs.get(k, "")).strip()]
         if unknown:
             return f"The {wf.title} workflow doesn't take {', '.join(unknown)}."
@@ -186,14 +190,18 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
     async def list_workflows(_: NoArgs) -> ToolResult:
         if not runnable:
             return ToolResult(False, "There are no n8n workflows set up for JARVIS.")
-        lines = [f"{w.name}: {w.description}" + (f" Inputs: {', '.join(w.inputs)}." if w.inputs else "")
-                 for w in runnable.values()]
+        lines = [f"{w.name}: {w.description}" + (f" Inputs: {', '.join([*w.inputs, *(k + '?' for k in w.optional)])}."
+                                                 if w.inputs or w.optional else "") for w in runnable.values()]
         return ToolResult(True, "n8n workflows: " + " | ".join(lines), {"workflows": list(runnable)}, final=False)
 
     async def run_check(a: RunArgs) -> tuple[Risk, str] | None:
         wf = find_workflow(runnable, a.name)
         if wf is None or check_inputs(wf, a.inputs):
             return None                          # the handler explains what's wrong
+        for k in wf.url_inputs:
+            url = str(a.inputs.get(k, ""))
+            if url and (not url.lower().startswith(("http://", "https://")) or is_private_url(url)):
+                return Risk.FORBIDDEN, "Only public web pages (http or https), not ones on this PC or the home network."
         if wf.risk != "safe":
             shown = ", ".join(f"{k}: {str(v)[:80]}" for k, v in a.inputs.items())
             return _RISKS[wf.risk], f"Run the n8n workflow “{wf.title}”" + (f" with {shown}" if shown else "") + "."
@@ -209,18 +217,19 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
         try:
             body = await client.run(wf, {k: str(v) for k, v in a.inputs.items()})
         except N8nError as e:
-            return ToolResult(False, str(e))
+            return ToolResult(False, str(e), {"unreachable": True})   # n8n down: callers may fall back
         msg, final = _say(body)
-        if body.get("ok") is False:
-            return ToolResult(False, msg or f"The {wf.title} workflow reported a problem.")
+        if body.get("ok") is False:     # error: a data service failed, as opposed to a bad request
+            return ToolResult(False, msg or f"The {wf.title} workflow reported a problem.",
+                              {"workflow": wf.name, "unreachable": body.get("error") is True})
         return ToolResult(True, msg or f"Ran {wf.title}.", {"workflow": wf.name, "result": body}, final=final)
 
-    menu = "; ".join(f"{w.name} ({w.description.rstrip('.')}; inputs: "
-                     f"{', '.join(f'{k} = {v}' for k, v in w.inputs.items()) or 'none'})" for w in runnable.values())
+    # compact, the context window is small: name(input, optional?)
+    menu = "; ".join(f"{w.name}({', '.join([*w.inputs, *(k + '?' for k in w.optional)])})" for w in runnable.values())
     return [
         Tool("list_workflows", "List the n8n automation workflows you can run, with their inputs.", NoArgs,
              list_workflows, timeout=10),
-        Tool("run_workflow", "Run one of the user's n8n automation workflows. Put every input inside `inputs`, "
-             f"as text. Workflows: {menu}. Not for simple PC actions.", RunArgs,
+        Tool("run_workflow", "Run one of the user's n8n automations. Put every input inside `inputs`; ? marks "
+             f"optional ones. Workflows: {menu}. list_workflows explains each.", RunArgs,
              run_workflow, lambda a: f"Run the n8n workflow {a.name}", timeout=120, precheck=run_check),
     ]

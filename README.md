@@ -13,7 +13,7 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
 | 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
 | 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
-| 7 | n8n: run workflows over authenticated webhooks, notifications back to JARVIS, sample workflows | Done (2026-12-10) |
+| 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push | Done (2026-12-10) |
 | 8 | Memory | Next |
 | 9–10 | dashboard, hardening | |
 
@@ -119,27 +119,55 @@ JARVIS -> n8n   POST /webhook/<path>, header X-Jarvis-Token    every JARVIS webh
 n8n -> JARVIS   POST http://host.docker.internal:8766/notify   the inbox (127.0.0.1 only), same token
 ```
 
-One-time setup (again after changing a workflow file; it updates, never duplicates):
+One-time setup (again after changing a workflow or the `[n8n]` settings; it updates, never duplicates, and keeps your lists):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\setup_n8n.py
 ```
 
-It creates the token in `data\secrets\n8n_token` (git-ignored; `JARVIS_N8N_TOKEN` overrides it), saves it in n8n as the encrypted "JARVIS token" credential, imports the workflows from `integrations/workflows` with this PC's time zone, switches on the webhook ones, and pings n8n.
+It creates the token in `data\secrets
+8n_token` (git-ignored; `JARVIS_N8N_TOKEN` overrides it), saves it in n8n as the encrypted "JARVIS token" credential, imports the workflows from `integrations/workflows` with this PC's time zone and your settings, switches on the webhook ones, and pings n8n. The workflow files are made by `integrations/workflows/build.py` (edit that, not the JSON; a test checks they match).
 
-| Workflow | What | Try |
-|---|---|---|
-| JARVIS Ping | checks n8n answers | `is n8n working` |
-| JARVIS Text Stats | words, sentences, reading time, most used words | `use n8n to count the words in: ...` |
-| JARVIS Reminder | waits in n8n, then sends JARVIS a notification | `have n8n remind me in 2 minutes to stretch` |
-| JARVIS Morning Hello | scheduled, 8:00: good morning and the date. Imported switched off | turn it on in n8n |
+**What it can do.** Information comes from free public services that need no account or key: Open-Meteo (weather), the European Central Bank via Frankfurter (exchange rates), CoinGecko (crypto), Google News (headlines). Only the question itself (a city, a coin, a topic) leaves this PC.
+
+| You say | What happens |
+|---|---|
+| `what's the weather in Delhi`, `will it rain tomorrow`, `do I need an umbrella` | weather now, today and tomorrow (without a place: `home_place`) |
+| `convert 100 dollars to rupees`, `what's the dollar rate` | today's ECB exchange rate |
+| `what's the bitcoin price`, `how much is one ethereum in usd` | live crypto price and 24-hour change |
+| `what's the news`, `any news about ISRO` | top headlines for your region, or on a topic |
+| `brief me` | the date, home weather and headlines; spoken daily at `briefing_time` if you set it |
+| `remind me to drink water every weekday at 9:30 pm`, `list my routines`, `delete routine 2` | repeating reminders, checked by n8n every minute |
+| `watch https://shop.example/item for in stock`, `tell me when example.com changes`, `stop watching 1` | checks a public page every 30 minutes (pages on this PC or your network are refused) |
+| `alert me when bitcoin drops below 45k`, `tell me when the dollar goes above 95 rupees`, `show my price alerts` | checked every 5 minutes; each alert fires once |
+| `is everything working` | checks Ollama, SearXNG, n8n and the internet; also watched every 5 minutes, you hear when one stops |
+| `send buy milk to my phone` | a push to your own phone, only if `phone = true` (see below) |
+| `have n8n remind me in 2 minutes to stretch` | a one-off reminder from n8n (plain `remind me in 5 minutes` stays a local timer) |
+| `is n8n working`, `list workflows` | ping, and the list of workflows |
+
+Weather, money, news and briefing questions go to n8n first (about a second); if n8n or the data service is down, JARVIS searches the web instead. Removing a routine, watch or alert, and sending to your phone, ask yes/no first. The lists live inside n8n, so they keep working while JARVIS is closed; their reminders reach JARVIS when it's running (or your phone, if that's on).
+
+**Settings** (`[n8n]` in `config/local_settings.toml`, then rerun `setup_n8n.py`):
+
+```toml
+[n8n]
+home_place = "Delhi"        # for weather without a place, and the briefing
+briefing_time = "07:30"     # spoken briefing every day; "" = off
+country = ""                # news region, "" = from Windows' region (IN here)
+currency = ""               # "" = from the country (INR)
+phone = false               # true: push notifications to your phone
+```
+
+**Phone notifications** use ntfy.sh, a free push service with no account. With `phone = true`, setup makes a long random topic name (kept in `data\secrets
+tfy_topic`) and prints it: install the ntfy app on your phone and subscribe to that topic. Anyone who knows the name could read the messages, so keep it private. Reminders and alerts go to your phone when JARVIS isn't running.
 
 Only workflows listed in `integrations/workflows/catalog.toml` can be run, each with its own inputs and risk level (`safe`, `confirm` = yes/no, `manual` = approval dialog). Notifications from n8n are shown or spoken, never run as commands. `main.py check` also checks n8n.
 
 ## How a request is handled
 
 ```
-text -> router (core/router.py)         instant: "open spotify", "volume 30", "pause", timers, "type X into notepad"
+text -> router (core/router.py)         instant: "open spotify", "volume 30", "pause", timers, routines, alerts
+     -> weather/money/news/briefing?     an n8n workflow answers (router.info_request); if n8n is down, go on
      -> fresh-facts question?            search the web first (router.web_question), results go to Qwen
      -> agent (core/agent.py)            Qwen picks tools; tool results go back to it
 
@@ -195,7 +223,7 @@ tools/browser_backend.py      Playwright driving Brave/Chrome with JARVIS's own 
 tools/web_search.py           SearXNG client (JARVIS's private search engine)
 integrations/n8n.py           n8n client, workflow catalogue, run_workflow/list_workflows, token
 integrations/inbox.py         the 127.0.0.1 server n8n sends notifications to
-integrations/workflows/       sample n8n workflows and catalog.toml
+integrations/workflows/       n8n workflows (made by build.py, JS in js.py) and catalog.toml
 scripts/setup_n8n.py          load the token and workflows into n8n
 scripts/setup_searxng.py      start SearXNG in Docker on 127.0.0.1:8888
 integrations/searxng/         SearXNG settings template

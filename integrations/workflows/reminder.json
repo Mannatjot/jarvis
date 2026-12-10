@@ -12,7 +12,7 @@
           "responseMode": "responseNode",
           "options": {}
         },
-        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
+        "id": "165ff9d7-c0e9-535c-877a-f95e96f3b65e",
         "name": "Webhook",
         "type": "n8n-nodes-base.webhook",
         "typeVersion": 2,
@@ -30,14 +30,14 @@
       },
       {
         "parameters": {
-          "jsCode": "const b = $input.first().json.body || {};\nconst message = String(b.message || '').trim().slice(0, 300);\nconst seconds = Math.round(Number(b.seconds));\nif (!message || !Number.isFinite(seconds) || seconds < 1 || seconds > 86400) {\n  return [{ json: { ok: false, say: 'The reminder needs a message and a time between 1 second and 24 hours.' } }];\n}\nconst when = seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;\nreturn [{ json: { ok: true, message, seconds, say: `OK, n8n will remind you in ${when}.` } }];"
+          "jsCode": "\nconst b = $input.first().json.body || {};\nconst message = String(b.message || '').trim().slice(0, 300);\nconst seconds = Math.round(Number(b.seconds));\nif (!message || !Number.isFinite(seconds) || seconds < 1 || seconds > 86400) {\n  return [{ json: { ok: false, say: 'The reminder needs a message and a time between 1 second and 24 hours.' } }];\n}\nconst when = seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;\nreturn [{ json: { ok: true, message, seconds, text: `Reminder: ${message}`, say: `OK, n8n will remind you in ${when}.` } }];"
         },
-        "id": "bc96a8e2-0d52-51c4-b458-96e74b027071",
+        "id": "ffd96f60-0bc2-55a1-8068-e8ccdcd2cc8d",
         "name": "Check",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          220,
+          240,
           0
         ]
       },
@@ -46,12 +46,12 @@
           "respondWith": "firstIncomingItem",
           "options": {}
         },
-        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
+        "id": "1aa249d9-e085-5695-b1c8-5db4003414cb",
         "name": "Respond",
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1.1,
         "position": [
-          440,
+          480,
           0
         ]
       },
@@ -59,12 +59,12 @@
         "parameters": {
           "jsCode": "return $input.all().filter(i => i.json.ok);   // a bad request stops here"
         },
-        "id": "ecad4568-9461-5790-8a28-434d7736d216",
+        "id": "dd142f27-c1a0-5658-977f-c29a924f8d0b",
         "name": "Only if OK",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
         "position": [
-          660,
+          720,
           0
         ]
       },
@@ -73,12 +73,12 @@
           "amount": "={{ $json.seconds }}",
           "unit": "seconds"
         },
-        "id": "4a581c0e-7d90-55b9-95b2-e254e19a240e",
+        "id": "a5e14695-39d5-5aa1-b8ea-b3cd55b9b424",
         "name": "Wait",
         "type": "n8n-nodes-base.wait",
         "typeVersion": 1.1,
         "position": [
-          880,
+          960,
           0
         ],
         "webhookId": "c64d1223-7c48-551b-bf53-de1077e236f8"
@@ -91,15 +91,17 @@
           "genericAuthType": "httpHeaderAuth",
           "sendBody": true,
           "specifyBody": "json",
-          "jsonBody": "={{ JSON.stringify({ text: 'Reminder: ' + $json.message, source: 'n8n' }) }}",
-          "options": {}
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
         },
-        "id": "89eb31ad-6e24-5c8d-832a-e715d7d500c8",
-        "name": "Tell JARVIS",
+        "id": "fe58db46-e453-51a4-83b5-2bcd06d8f9ea",
+        "name": "Tell JARVIS (Wait)",
         "type": "n8n-nodes-base.httpRequest",
         "typeVersion": 4.2,
         "position": [
-          1100,
+          1200,
           0
         ],
         "credentials": {
@@ -107,7 +109,21 @@
             "id": "jarvisToken00001",
             "name": "JARVIS token"
           }
-        }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Wait').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "3fc93373-9ce1-547d-b96d-23875585e050",
+        "name": "Phone instead (Wait)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1440,
+          120
+        ]
       }
     ],
     "connections": {
@@ -159,7 +175,19 @@
         "main": [
           [
             {
-              "node": "Tell JARVIS",
+              "node": "Tell JARVIS (Wait)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Wait)": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Wait)",
               "type": "main",
               "index": 0
             }

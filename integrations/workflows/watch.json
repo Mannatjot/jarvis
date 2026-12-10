@@ -1,0 +1,346 @@
+[
+  {
+    "id": "jarvisWatch00001",
+    "name": "JARVIS Page Watch",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-watch-add",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "93910cc7-015a-57c4-9e5c-bb6e7a4744ae",
+        "name": "Webhook jarvis-watch-add",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "64fb7ffd-cf52-53e3-8ccc-3033be9cc198",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\n// n8n's Code sandbox has no URL class, so web addresses are taken apart by hand\nconst hostOf = (u) => { const m = String(u).match(/^https?:\\/\\/(?:[^@\\/?#]*@)?(\\[[^\\]]+\\]|[^\\/:?#]+)/i); return m ? m[1].toLowerCase() : ''; };\nfunction badUrl(u) {\n  u = String(u).trim();\n  if (!/^https?:\\/\\//i.test(u)) return 'Only http and https web addresses can be watched.';\n  if (/^https?:\\/\\/[^\\/?#]*@/i.test(u)) return 'That is not a plain web address.';\n  const h = hostOf(u).replace(/^\\[|\\]$/g, '');\n  if (!h || !h.includes('.') && !h.includes(':')) return 'That is not a web address.';\n  if (h === 'localhost' || /\\.(localhost|local|internal|lan|home\\.arpa)$/.test(h) || h.includes('docker') ||\n      /^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)/.test(h) || /^\\d+$/.test(h) ||\n      h === '::1' || /^(fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))\n    return 'Pages on this PC or the home network cannot be watched.';\n  return '';\n}\nconst pageText = (html) => String(html).replace(/<(script|style|noscript)[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim().slice(0, 200000);\nconst hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(16); };\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst label = (w) => w.label || hostOf(w.url).replace(/^www\\./, '');\nasync function fetchText(url) {\n  return pageText(await this.helpers.httpRequest({ url, timeout: 20000,\n    headers: { 'User-Agent': 'JARVIS page watch (personal, checks every 30 minutes)' } }));\n}\n\nconst url = str(body.url), contains = str(body.contains).slice(0, 100);\nconst problem = badUrl(url);\nif (problem) return [{ json: { ok: false, say: problem } }];\nif (sd.items.length >= 20) return [{ json: { ok: false, say: 'You already watch 20 pages. Remove one first.' } }];\nif (sd.items.some((w) => w.url === url && w.contains === contains)) return [{ json: { ok: false, say: 'I already watch that page.' } }];\nconst text = await fetchText.call(this, url);\nconst w = { id: sd.next++, url, contains, hash: hash(text), seen: contains ? text.toLowerCase().includes(contains.toLowerCase()) : false,\n            label: str(body.label).slice(0, 60), fails: 0, notified: 0 };\nsd.items.push(w);\nconst now = w.seen ? ` It already shows “${contains}” now.` : '';\nreturn [{ json: { ok: true, watch: w, say: contains\n  ? `OK, I'll check ${label(w)} every 30 minutes and tell you when it shows “${contains}”.${now}`\n  : `OK, I'll check ${label(w)} every 30 minutes and tell you when it changes.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "2c6ef78a-c644-55f9-8580-5169a5c4d571",
+        "name": "Code jarvis-watch-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "892ab430-26ff-5cf0-b923-51523fceb518",
+        "name": "Respond jarvis-watch-add",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-watches",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "ce35b67f-6b2b-5acc-869d-c7a1233090a5",
+        "name": "Webhook jarvis-watches",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          220
+        ],
+        "webhookId": "6058146d-89ec-52dd-be4d-dcec28603a42",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\n// n8n's Code sandbox has no URL class, so web addresses are taken apart by hand\nconst hostOf = (u) => { const m = String(u).match(/^https?:\\/\\/(?:[^@\\/?#]*@)?(\\[[^\\]]+\\]|[^\\/:?#]+)/i); return m ? m[1].toLowerCase() : ''; };\nfunction badUrl(u) {\n  u = String(u).trim();\n  if (!/^https?:\\/\\//i.test(u)) return 'Only http and https web addresses can be watched.';\n  if (/^https?:\\/\\/[^\\/?#]*@/i.test(u)) return 'That is not a plain web address.';\n  const h = hostOf(u).replace(/^\\[|\\]$/g, '');\n  if (!h || !h.includes('.') && !h.includes(':')) return 'That is not a web address.';\n  if (h === 'localhost' || /\\.(localhost|local|internal|lan|home\\.arpa)$/.test(h) || h.includes('docker') ||\n      /^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)/.test(h) || /^\\d+$/.test(h) ||\n      h === '::1' || /^(fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))\n    return 'Pages on this PC or the home network cannot be watched.';\n  return '';\n}\nconst pageText = (html) => String(html).replace(/<(script|style|noscript)[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim().slice(0, 200000);\nconst hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(16); };\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst label = (w) => w.label || hostOf(w.url).replace(/^www\\./, '');\nasync function fetchText(url) {\n  return pageText(await this.helpers.httpRequest({ url, timeout: 20000,\n    headers: { 'User-Agent': 'JARVIS page watch (personal, checks every 30 minutes)' } }));\n}\n\nif (!sd.items.length) return [{ json: { ok: true, watches: [], say: \"You're not watching any pages.\" } }];\nreturn [{ json: { ok: true, watches: sd.items, say: 'Watched pages: ' + sd.items.map((w) =>\n  `number ${w.id}, ${label(w)}` + (w.contains ? ` for “${w.contains}”` : ' for changes')).join('; ') + '.' } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "df387c81-221f-53a2-9dcb-8b8d362baf54",
+        "name": "Code jarvis-watches",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "609871f7-bb24-5dd8-8f14-4375ad2a0e5c",
+        "name": "Respond jarvis-watches",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          220
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-watch-remove",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "bda1cad7-9178-5941-8835-dca427aa48a0",
+        "name": "Webhook jarvis-watch-remove",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          440
+        ],
+        "webhookId": "39eded98-5ae5-5b32-a402-c2a9a5bd918d",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\n// n8n's Code sandbox has no URL class, so web addresses are taken apart by hand\nconst hostOf = (u) => { const m = String(u).match(/^https?:\\/\\/(?:[^@\\/?#]*@)?(\\[[^\\]]+\\]|[^\\/:?#]+)/i); return m ? m[1].toLowerCase() : ''; };\nfunction badUrl(u) {\n  u = String(u).trim();\n  if (!/^https?:\\/\\//i.test(u)) return 'Only http and https web addresses can be watched.';\n  if (/^https?:\\/\\/[^\\/?#]*@/i.test(u)) return 'That is not a plain web address.';\n  const h = hostOf(u).replace(/^\\[|\\]$/g, '');\n  if (!h || !h.includes('.') && !h.includes(':')) return 'That is not a web address.';\n  if (h === 'localhost' || /\\.(localhost|local|internal|lan|home\\.arpa)$/.test(h) || h.includes('docker') ||\n      /^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)/.test(h) || /^\\d+$/.test(h) ||\n      h === '::1' || /^(fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))\n    return 'Pages on this PC or the home network cannot be watched.';\n  return '';\n}\nconst pageText = (html) => String(html).replace(/<(script|style|noscript)[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim().slice(0, 200000);\nconst hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(16); };\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst label = (w) => w.label || hostOf(w.url).replace(/^www\\./, '');\nasync function fetchText(url) {\n  return pageText(await this.helpers.httpRequest({ url, timeout: 20000,\n    headers: { 'User-Agent': 'JARVIS page watch (personal, checks every 30 minutes)' } }));\n}\n\nconst n = parseInt(str(body.number).replace(/\\D/g, ''), 10);\nconst i = sd.items.findIndex((w) => w.id === n);\nif (i < 0) return [{ json: { ok: false, say: `There's no watched page number ${str(body.number)}.` } }];\nconst [w] = sd.items.splice(i, 1);\nreturn [{ json: { ok: true, say: `Stopped watching ${label(w)}.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "27ff5ca5-e63b-5b90-9b72-a32df4a5761a",
+        "name": "Code jarvis-watch-remove",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "80982e18-4ba9-5de9-b66c-07c1158297dd",
+        "name": "Respond jarvis-watch-remove",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          480,
+          440
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 30
+              }
+            ]
+          }
+        },
+        "id": "8c51b7e4-cbcb-5d5b-863c-ca645fe4fce0",
+        "name": "Every 30 minutes",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst str = (v) => String(v ?? '').trim();\n\n// n8n's Code sandbox has no URL class, so web addresses are taken apart by hand\nconst hostOf = (u) => { const m = String(u).match(/^https?:\\/\\/(?:[^@\\/?#]*@)?(\\[[^\\]]+\\]|[^\\/:?#]+)/i); return m ? m[1].toLowerCase() : ''; };\nfunction badUrl(u) {\n  u = String(u).trim();\n  if (!/^https?:\\/\\//i.test(u)) return 'Only http and https web addresses can be watched.';\n  if (/^https?:\\/\\/[^\\/?#]*@/i.test(u)) return 'That is not a plain web address.';\n  const h = hostOf(u).replace(/^\\[|\\]$/g, '');\n  if (!h || !h.includes('.') && !h.includes(':')) return 'That is not a web address.';\n  if (h === 'localhost' || /\\.(localhost|local|internal|lan|home\\.arpa)$/.test(h) || h.includes('docker') ||\n      /^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.)/.test(h) || /^\\d+$/.test(h) ||\n      h === '::1' || /^(fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))\n    return 'Pages on this PC or the home network cannot be watched.';\n  return '';\n}\nconst pageText = (html) => String(html).replace(/<(script|style|noscript)[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim().slice(0, 200000);\nconst hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(16); };\n\nconst sd = $getWorkflowStaticData('global');\nsd.items = sd.items || []; sd.next = sd.next || 1;\nconst label = (w) => w.label || hostOf(w.url).replace(/^www\\./, '');\nasync function fetchText(url) {\n  return pageText(await this.helpers.httpRequest({ url, timeout: 20000,\n    headers: { 'User-Agent': 'JARVIS page watch (personal, checks every 30 minutes)' } }));\n}\n\nconst out = [], now = Date.now();\nfor (const w of sd.items) {\n  if (badUrl(w.url)) continue;\n  let text;\n  try { text = await fetchText.call(this, w.url); w.fails = 0; }\n  catch (e) { w.fails = (w.fails || 0) + 1; if (w.fails === 3) out.push({ json: { text: `I can't reach ${label(w)} any more.` } }); continue; }\n  if (w.contains) {\n    const present = text.toLowerCase().includes(w.contains.toLowerCase());\n    if (present && !w.seen) out.push({ json: { text: `${label(w)} now shows “${w.contains}”.` } });\n    w.seen = present;\n  } else {\n    const h = hash(text);\n    if (h !== w.hash && now - (w.notified || 0) > 3 * 3600 * 1000) {   // at most every 3 hours per page\n      out.push({ json: { text: `${label(w)} has changed.` } });\n      w.notified = now;\n    }\n    w.hash = h;\n  }\n}\nreturn out;"
+        },
+        "id": "50aedb77-5cb5-5060-af6d-e238e9f12fae",
+        "name": "Check (30 minutes)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          240,
+          660
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "afd7ba16-96d9-5f1d-9f9c-787429fd4095",
+        "name": "Tell JARVIS (Check (30 minutes))",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          480,
+          660
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Check (30 minutes)').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "f4b2469f-b5bc-585a-86cf-1a2807c42b1c",
+        "name": "Phone instead (Check (30 minutes))",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          720,
+          780
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-watch-add": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-watch-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-watch-add": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-watch-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-watches": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-watches",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-watches": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-watches",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-watch-remove": {
+        "main": [
+          [
+            {
+              "node": "Code jarvis-watch-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Code jarvis-watch-remove": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-watch-remove",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every 30 minutes": {
+        "main": [
+          [
+            {
+              "node": "Check (30 minutes)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check (30 minutes)": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Check (30 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Check (30 minutes))": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Check (30 minutes))",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "saveDataSuccessExecution": "none",
+      "saveManualExecutions": false
+    },
+    "pinData": {},
+    "tags": []
+  }
+]
