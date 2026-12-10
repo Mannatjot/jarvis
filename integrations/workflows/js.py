@@ -50,7 +50,8 @@ async function weather(place) {
     `${WMO[c.weather_code] || 'mixed'}, humidity ${c.relative_humidity_2m}%. ` +
     `Today ${r0(d.temperature_2m_max[0])}° high and ${r0(d.temperature_2m_min[0])}° low, ` +
     `${d.precipitation_probability_max[0] ?? 0}% chance of rain. ` +
-    `Tomorrow ${WMO[d.weather_code[1]] || 'mixed'}, ${r0(d.temperature_2m_max[1])}° and ${r0(d.temperature_2m_min[1])}°.`;
+    `Tomorrow ${WMO[d.weather_code[1]] || 'mixed'}, ${r0(d.temperature_2m_max[1])}° and ${r0(d.temperature_2m_min[1])}°, ` +
+    `${d.precipitation_probability_max[1] ?? 0}% chance of rain.`;
   return { ok: true, place: [g.name, g.admin1, g.country].filter(Boolean).join(', '),
            current: c, daily: d, source: 'Open-Meteo', say };
 }

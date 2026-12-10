@@ -25,8 +25,8 @@ name = "exchange_rate"
 title = "JARVIS Exchange Rate"
 description = "Converts money between currencies at today's European Central Bank rate."
 path = "jarvis-exchange-rate"
-inputs = { from = "currency code or name, e.g. USD", to = "currency code or name, e.g. INR" }
-optional = { amount = "how much, default 1" }
+inputs = { from = "currency code or name, e.g. USD" }
+optional = { to = "currency code or name; default the user's currency", amount = "how much, default 1" }
 file = "info.json"
 
 [[workflow]]
