@@ -286,6 +286,37 @@ def cmd_audit(settings: Settings) -> int:
     return 0
 
 
+def cmd_avatar_demo(settings: Settings, seconds: float | None) -> int:
+    """Shows the orb in the bottom-right corner and goes through its states, 2.5 s each."""
+    import math
+    import time
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from ui.avatar import STATES, Orb
+    app = QApplication.instance() or QApplication([])
+    orb = Orb(settings.ui.avatar_size, settings.paths.data / "ui_state.json")
+    orb.place(app.primaryScreen().availableGeometry())
+    orb.appear()
+    t0 = time.monotonic()
+    order = [*STATES, "idle"]
+
+    def step() -> None:
+        i = int((time.monotonic() - t0) / 2.5)
+        if i < len(order) and orb.state != order[i] and not (order[i] == "idle" and orb.state == "error"):
+            orb.set_state(order[i])
+            print(f"  {order[i]}", flush=True)
+        orb.set_level(0.5 + 0.45 * math.sin((time.monotonic() - t0) * 7) * math.sin((time.monotonic() - t0) * 2.3))
+
+    ticker = QTimer()
+    ticker.timeout.connect(step)
+    ticker.start(40)
+    QTimer.singleShot(int((seconds or len(order) * 2.5) * 1000), app.quit)
+    print("The orb is in the bottom-right corner. Drag it anywhere; it remembers where you leave it.")
+    return app.exec()
+
+
 def cmd_memory(settings: Settings, words: list[str]) -> int:
     """See and change what JARVIS remembers:
       memory                     list everything
@@ -342,9 +373,9 @@ def cmd_memory(settings: Settings, words: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="JARVIS local assistant")
-    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit", "memory"], nargs="?", default="check")
+    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit", "memory", "avatar-demo"], nargs="?", default="check")
     parser.add_argument("words", nargs="*", help="for memory: list | forget N | change N text | history [day]")
-    parser.add_argument("--seconds", type=int, default=10, help="how long the mic check runs")
+    parser.add_argument("--seconds", type=float, default=None, help="how long the mic check (10) or avatar demo runs")
     args = parser.parse_args(argv)
 
     try:
@@ -359,8 +390,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_audit(settings)
     if args.command == "memory":
         return cmd_memory(settings, args.words)
+    if args.command == "avatar-demo":
+        return cmd_avatar_demo(settings, args.seconds)
     if args.command == "mic":
-        return asyncio.run(cmd_mic(settings, args.seconds))
+        return asyncio.run(cmd_mic(settings, int(args.seconds or 10)))
     run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice}[args.command]
     try:
         return asyncio.run(run(settings))
