@@ -103,6 +103,8 @@ class N8nSettings(_Strict):
     currency: str = ""                       # e.g. INR; "" = from the country
     briefing_time: str = Field("", pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")   # "07:30" = spoken briefing daily
     phone: bool = False                      # push notifications to your phone through ntfy.sh
+    mail_alerts: bool = True                 # tell you when new important Gmail arrives (once Google is connected)
+    event_reminder_minutes: int = Field(10, ge=0, le=120)   # warn before calendar events; 0 = off
 
     @model_validator(mode="after")
     def _local_only(self) -> "N8nSettings":

@@ -58,6 +58,8 @@ class Agent:
                 conv.add({"role": "tool", "tool_name": name, "content": result.message})
                 results.append(result)
             for round_no in range(self.max_rounds):
+                if any(r.data.get("untrusted") for r in results):
+                    tools = None       # someone else's words (an email) are in the context: answer, don't act
                 self.on_event("thinking", {"round": round_no + 1})
                 # the last round gets no tools, so the model has to answer in words
                 offer = tools if round_no < self.max_rounds - 1 else None

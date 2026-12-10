@@ -16,7 +16,7 @@ from config.settings import Settings
 from core.agent import Agent, EventSink
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient
-from core.router import Router, info_request, web_question
+from core.router import Router, info_request, mail_summary_request, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer
@@ -129,6 +129,8 @@ class Orchestrator:
             result = await self.registry.execute(*info, "user")
             if not result.data.get("unreachable"):
                 return "n8n", result.message
+        if self.settings.n8n.enabled and (mail := mail_summary_request(text)):
+            return "agent", await self.agent.handle(text, mail)   # read it, then summarise with no tools on offer
         q = web_question(text)                 # fresh facts: search first, then the model answers from it
         return "agent", await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
 

@@ -19,11 +19,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from integrations.workflows.js import (BRIEFING, CRYPTO, CURRENCIES, NEWS, PHONE_FALLBACK, SAFE_URL,  # noqa: E402
-                                       SETTINGS, WEATHER, wrap)
+from integrations.workflows.js import (BRIEFING, CRYPTO, CURRENCIES, GOOGLE, GOOGLE_RESULT, NEWS,  # noqa: E402
+                                       PHONE_FALLBACK, SAFE_URL, SETTINGS, WEATHER, wrap)
 
 OUT = Path(__file__).resolve().parent
 CRED = {"httpHeaderAuth": {"id": "jarvisToken00001", "name": "JARVIS token"}}
+GOOGLE_CRED = {"oAuth2Api": {"id": "jarvisGoogleAuth", "name": "JARVIS Google"}}
 QUIET = {"saveDataSuccessExecution": "none", "saveManualExecutions": False}
 
 
@@ -460,7 +461,248 @@ return [{ json: { ok: true, say: 'Sent to your phone.' } }];""")
     f.save("phone.json")
 
 
-ALL = [ping, text_stats, reminder, info, morning_briefing, routines, watch, alerts, health, phone]
+# ============================================================ Gmail and Google Calendar (read, drafts, add events; never send)
+
+def google_http(f: Flow, name: str, x: int, method: str = "GET") -> str:
+    """A Google API call signed with the JARVIS Google credential, then a step that hands on the
+    answer's body or { error: { status, message } }. The URL (and body) come from the item before.
+    Returns the name of that second step, which later Code nodes read."""
+    params = {"method": method, "url": "={{ $json.url }}", "authentication": "genericCredentialType",
+              "genericAuthType": "oAuth2Api",
+              "options": {"timeout": 20000, "response": {"response": {"fullResponse": True, "neverError": True}}}}
+    if method == "POST":
+        params.update(sendBody=True, specifyBody="json", jsonBody="={{ JSON.stringify($json.body) }}")
+    call = f.node("Call " + name, "httpRequest", 4.2, params, x, f.row + 80, credentials=GOOGLE_CRED,
+                  onError="continueRegularOutput")
+    result = f.node(name, "code", 2, {"jsCode": GOOGLE_RESULT}, x + 110)
+    f.link(call, result)
+    return result
+
+
+def google_hook(f: Flow, path: str, prepare: str, stages: list, fmt: str) -> None:
+    """Webhook -> Prepare (checks the request, builds the Google URL) -> Google call(s) -> Format -> respond.
+    A bad request is answered straight from Prepare. stages: "GET"/"POST" for a Google call, or JS
+    for a Code node between calls."""
+    lib = SETTINGS + GOOGLE
+    hook = f.node(f"Webhook {path}", "webhook", 2, {
+        "httpMethod": "POST", "path": path, "authentication": "headerAuth",
+        "responseMode": "responseNode", "options": {}}, 0, webhookId=uid("hook-" + path), credentials=CRED)
+    prep = f.node(f"Prepare {path}", "code", 2, {"jsCode": wrap(lib + prepare)}, 220)
+    bad = f.node(f"Bad request {path}", "code", 2, {"jsCode": "return $input.all().filter(i => !i.json.url);"}, 440,
+                 f.row + 160)
+    bad_resp = f.node(f"Answer {path}", "respondToWebhook", 1.1, {"respondWith": "firstIncomingItem", "options": {}},
+                      660, f.row + 160)
+    good = f.node(f"Go {path}", "code", 2, {"jsCode": "return $input.all().filter(i => i.json.url);"}, 440)
+    f.chain(hook, prep)
+    f.link(prep, bad)
+    f.link(prep, good)
+    f.link(bad, bad_resp)
+    last, x = good, 660
+    for i, st in enumerate(stages):
+        if st in ("GET", "POST"):
+            n = google_http(f, f"Google {path} {i + 1}", x, st)
+            f.link(last, "Call " + n)
+        else:
+            n = f.node(f"Step {path} {i + 1}", "code", 2, {"jsCode": wrap(lib + st)}, x)
+            f.link(last, n)
+        last, x = n, x + 260
+    fmt_node = f.node(f"Format {path}", "code", 2, {"jsCode": wrap(lib + fmt)}, x)
+    resp = f.node(f"Respond {path}", "respondToWebhook", 1.1, {"respondWith": "firstIncomingItem", "options": {}}, x + 220)
+    f.link(last, fmt_node)
+    f.link(fmt_node, resp)
+    f.row += 360
+
+
+def google():
+    f = Flow("jarvisGoogle0001", "JARVIS Gmail and Calendar", quiet=True)
+
+    # ---- mail: unread count and who from
+    google_hook(f, "jarvis-mail-check", r"""
+return [{ json: { url: `${GMAIL}/messages?` + query({ q: 'in:inbox is:unread', maxResults: 50 }) } }];""", [
+        "GET",
+        r"""
+const r = $input.first().json, problem = googleProblem(r);
+const ids = (r.messages || []).slice(0, 5).map((m) => m.id);
+if (problem || !ids.length) return [{ json: { url: `${GMAIL}/profile`, skip: true } }];   // harmless read, to reach Format
+return ids.map((id) => ({ json: { url: `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` } }));""",
+        "GET"], r"""
+const list = $('Google jarvis-mail-check 1').first().json, problem = googleProblem(list);
+if (problem) return [{ json: { ok: false, say: problem } }];
+const n = (list.messages || []).length, more = list.nextPageToken ? 'more than 50' : String(n);
+if (!n) return [{ json: { ok: true, unread: 0, say: 'No unread emails in your inbox.' } }];
+const mails = $input.all().map((i) => i.json).filter((m) => m.id && !m.error)
+  .map((m) => ({ from: name(header(m, 'From')), subject: header(m, 'Subject').slice(0, 120) || '(no subject)' }));
+const say = `You have ${more} unread email${n === 1 ? '' : 's'}. ` + mails.map((m) => `From ${m.from}: ${m.subject}.`).join(' ')
+  + (n > mails.length ? ` And ${list.nextPageToken ? 'many' : n - mails.length} more.` : '');
+return [{ json: { ok: true, unread: n, mails, say } }];""")
+
+    # ---- mail: the latest one (from someone / about something), for JARVIS to summarise
+    google_hook(f, "jarvis-mail-read", r"""
+const from = str(body.from).replace(/["()]/g, '').slice(0, 80), about = str(body.about).replace(/["()]/g, '').slice(0, 80);
+const q = ['in:inbox', from && `from:(${from})`, about].filter(Boolean).join(' ');
+return [{ json: { url: `${GMAIL}/messages?` + query({ q, maxResults: 1 }), from, about } }];""", [
+        "GET",
+        r"""
+const r = $input.first().json, id = ((r.messages || [])[0] || {}).id;
+if (googleProblem(r) || !id) return [{ json: { url: `${GMAIL}/profile`, skip: true } }];
+return [{ json: { url: `${GMAIL}/messages/${id}?format=full` } }];""",
+        "GET"], r"""
+const list = $('Google jarvis-mail-read 1').first().json, problem = googleProblem(list);
+const asked = $('Prepare jarvis-mail-read').first().json;
+if (problem) return [{ json: { ok: false, say: problem } }];
+if (!(list.messages || []).length) return [{ json: { ok: false, say: 'I found no email' + (asked.from ? ` from ${asked.from}` : '') + (asked.about ? ` about ${asked.about}` : '') + '.' } }];
+const m = $input.first().json;
+if (m.error) return [{ json: { ok: false, say: googleProblem(m) } }];
+const b64 = (d) => Buffer.from(String(d || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+function find(part, type) {
+  if (!part) return '';
+  if (part.mimeType === type && part.body && part.body.data) return b64(part.body.data);
+  for (const p of part.parts || []) { const t = find(p, type); if (t) return t; }
+  return '';
+}
+let text = find(m.payload, 'text/plain');
+if (!text) text = find(m.payload, 'text/html').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/p>/gi, '\n')
+  .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+text = (text || m.snippet || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+/g, ' ').trim().slice(0, 2000);
+return [{ json: { ok: true, from: header(m, 'From').slice(0, 120), subject: header(m, 'Subject').slice(0, 200),
+                  date: header(m, 'Date'), text } }];""")
+
+    # ---- mail: save a draft. There is no send: the user sends it from Gmail themselves.
+    google_hook(f, "jarvis-mail-draft", r"""
+const to = str(body.to).slice(0, 200), subject = str(body.subject).replace(/[\r\n]+/g, ' ').slice(0, 200);
+const text = str(body.body).slice(0, 8000);
+if (!text) return [{ json: { ok: false, say: 'What should the email say?' } }];
+const addr = /^[^\s@<>,;]+@[^\s@<>,;]+\.[a-z]{2,}$/i.test(to) ? to : '';
+const word = (s) => /^[\x00-\x7f]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
+const mime = [addr ? `To: ${addr}` : '', `Subject: ${word(subject)}`, 'MIME-Version: 1.0',
+              'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '',
+              Buffer.from(text, 'utf8').toString('base64')].filter((l, i) => l || i > 2).join('\r\n');
+const raw = Buffer.from(mime, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+return [{ json: { url: `${GMAIL}/drafts`, body: { message: { raw } }, to, addr, subject } }];""", ["POST"], r"""
+const r = $input.first().json, asked = $('Prepare jarvis-mail-draft').first().json, problem = googleProblem(r);
+if (problem) return [{ json: { ok: false, say: problem } }];
+const who = asked.addr ? ` to ${asked.addr}` : asked.to ? ` for ${asked.to} (add their address in Gmail)` : ' (with no recipient yet)';
+return [{ json: { ok: true, draft: r.id, say: `Saved a draft${who} in Gmail${asked.subject ? `: ${asked.subject}` : ''}. I won't send it; open Gmail's Drafts to check and send it yourself.` } }];""")
+
+    # ---- calendar: a day's events
+    google_hook(f, "jarvis-calendar", r"""
+const d = parseDay(body.day, false);
+if (!d) return [{ json: { ok: false, say: `I didn't understand the day "${str(body.day)}". Try today, tomorrow, Friday or 12 December.` } }];
+return [{ json: { day: d.toISODate(), url: `${CAL}?` + query({ timeMin: d.toISO(), timeMax: d.plus({ days: 1 }).toISO(),
+                                                               singleEvents: 'true', orderBy: 'startTime', maxResults: 25 }) } }];""",
+        ["GET"], r"""
+const r = $input.first().json, problem = googleProblem(r);
+if (problem) return [{ json: { ok: false, say: problem } }];
+const d = DateTime.fromISO($('Prepare jarvis-calendar').first().json.day, { zone: $now.zone });
+const events = (r.items || []).filter((e) => e.status !== 'cancelled');
+const when = dayName(d), When = when[0].toUpperCase() + when.slice(1);
+if (!events.length) return [{ json: { ok: true, events: [], say: `Nothing on your calendar ${/^\w+day$/.test(when) && when !== 'today' && when !== 'yesterday' ? 'on ' + when : when}.` } }];
+const say = `${When} you have ${events.length} event${events.length === 1 ? '' : 's'}: ` + events.map(eventLine).join('; ') + '.';
+return [{ json: { ok: true, events: events.map((e) => ({ title: e.summary, start: e.start, end: e.end, place: e.location })), say } }];""")
+
+    # ---- calendar: the next event
+    google_hook(f, "jarvis-calendar-next", r"""
+return [{ json: { url: `${CAL}?` + query({ timeMin: $now.toISO(), timeMax: $now.plus({ days: 60 }).toISO(),
+                                           singleEvents: 'true', orderBy: 'startTime', maxResults: 5 }) } }];""",
+        ["GET"], r"""
+const r = $input.first().json, problem = googleProblem(r);
+if (problem) return [{ json: { ok: false, say: problem } }];
+const e = (r.items || []).find((x) => x.status !== 'cancelled' && x.start && x.start.dateTime);
+if (!e) return [{ json: { ok: true, say: 'Nothing with a set time on your calendar in the next 60 days.' } }];
+const t = DateTime.fromISO(e.start.dateTime, { zone: $now.zone });
+const mins = Math.round(t.diff($now, 'minutes').minutes);
+const soon = mins <= 0 ? ', happening now' : mins < 90 ? `, in ${mins} minute${mins === 1 ? '' : 's'}` : '';
+return [{ json: { ok: true, event: { title: e.summary, start: e.start, place: e.location },
+  say: `Your next event is ${e.summary || '(no title)'}, ${dayName(t)} at ${clockOf(t)}${soon}` + (e.location ? `, at ${String(e.location).slice(0, 80)}` : '') + '.' } }];""")
+
+    # ---- calendar: add an event (JARVIS asks yes/no first)
+    google_hook(f, "jarvis-calendar-add", r"""
+const title = str(body.title).replace(/[\r\n]+/g, ' ').slice(0, 150);
+if (!title) return [{ json: { ok: false, say: 'What should the event be called?' } }];
+const d = parseDay(body.date, true);
+if (!d) return [{ json: { ok: false, say: `I didn't understand the date "${str(body.date)}". Try tomorrow, Friday or 12 December.` } }];
+const place = str(body.place).slice(0, 150);
+let ev, when;
+if (str(body.time)) {
+  const t = parseTime(body.time);
+  if (!t) return [{ json: { ok: false, say: `I didn't understand the time "${str(body.time)}". Try 5 pm or 17:30.` } }];
+  const [h, mi] = t.split(':').map(Number);
+  const minutes = Math.min(Math.max(parseInt(str(body.minutes), 10) || 60, 5), 24 * 60);
+  const start = d.set({ hour: h, minute: mi });
+  if (start < $now.minus({ minutes: 5 })) return [{ json: { ok: false, say: `${dayName(start)} at ${clockOf(start)} has already passed.` } }];
+  ev = { start: { dateTime: start.toISO(), timeZone: $now.zoneName }, end: { dateTime: start.plus({ minutes }).toISO(), timeZone: $now.zoneName } };
+  when = `${dayName(start)} at ${clockOf(start)}`;
+} else {
+  ev = { start: { date: d.toISODate() }, end: { date: d.plus({ days: 1 }).toISODate() } };
+  when = `${dayName(d)}, all day`;
+}
+return [{ json: { url: CAL, body: { summary: title, ...(place ? { location: place } : {}), ...ev }, title, when } }];""",
+        ["POST"], r"""
+const r = $input.first().json, asked = $('Prepare jarvis-calendar-add').first().json, problem = googleProblem(r);
+if (problem) return [{ json: { ok: false, say: problem } }];
+return [{ json: { ok: true, event: r.id, link: r.htmlLink, say: `Added ${asked.title} to your calendar, ${asked.when}.` } }];""")
+
+    # ---- background: new important mail, and reminders before events (both switchable in the settings)
+    trig = f.node("Every 5 minutes", "scheduleTrigger", 1.2, {"rule": {"interval": [{"field": "minutes", "minutesInterval": 5}]}}, 0)
+    prep = f.node("Prepare checks", "code", 2, {"jsCode": SETTINGS + GOOGLE + r"""
+const out = [];
+if ('__MAIL_ALERTS__' === 'true')
+  out.push({ json: { kind: 'mail', url: `${GMAIL}/messages?` + query({ q: 'in:inbox is:unread is:important newer_than:1d', maxResults: 10 }) } });
+const ahead = Number('__EVENT_MINUTES__') || 0;
+if (ahead > 0)
+  out.push({ json: { kind: 'events', ahead, url: `${CAL}?` + query({ timeMin: $now.toISO(), timeMax: $now.plus({ minutes: ahead + 6 }).toISO(),
+                                                                     singleEvents: 'true', orderBy: 'startTime', maxResults: 10 }) } });
+return out;"""}, 220)
+    call = google_http(f, "Google checks", 440)
+    f.link(prep, "Call " + call)
+    sort = f.node("What's new", "code", 2, {"jsCode": SETTINGS + GOOGLE + r"""
+const sd = $getWorkflowStaticData('global');
+sd.mail = sd.mail || null; sd.events = sd.events || {};
+const asked = $('Prepare checks').all(), got = $input.all(), out = [];
+for (let i = 0; i < got.length; i++) {
+  const a = (asked[i] || {}).json || {}, r = got[i].json;
+  if (r.error) continue;                                   // not connected or offline: stay quiet
+  if (a.kind === 'mail') {
+    const ids = (r.messages || []).map((m) => m.id);
+    const first = sd.mail === null;                        // the first check only learns what's already there
+    const seen = new Set(sd.mail || []);
+    if (!first) for (const id of ids.filter((x) => !seen.has(x)).slice(0, 3))
+      out.push({ json: { url: `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` } });
+    sd.mail = [...new Set([...ids, ...(sd.mail || [])])].slice(0, 200);
+  }
+  if (a.kind === 'events') {
+    for (const e of r.items || []) {
+      if (!e.start || !e.start.dateTime || e.status === 'cancelled') continue;
+      const t = DateTime.fromISO(e.start.dateTime, { zone: $now.zone });
+      const mins = Math.round(t.diff($now, 'minutes').minutes), key = e.id + '@' + e.start.dateTime;
+      if (mins >= 0 && mins <= a.ahead && !sd.events[key]) {
+        sd.events[key] = Date.now();
+        out.push({ json: { text: `In ${mins} minute${mins === 1 ? '' : 's'}: ${e.summary || 'an event'}` + (e.location ? `, at ${String(e.location).slice(0, 60)}` : '') + '.' } });
+      }
+    }
+    for (const [k, v] of Object.entries(sd.events)) if (Date.now() - v > 2 * 86400000) delete sd.events[k];
+  }
+}
+return out;"""}, 660)
+    split_ev = f.node("Event reminders", "code", 2, {"jsCode": "return $input.all().filter(i => i.json.text);"}, 880, f.row + 160)
+    split_mail = f.node("New mail", "code", 2, {"jsCode": "return $input.all().filter(i => i.json.url);"}, 880)
+    meta = google_http(f, "Google new mail", 1100)
+    say_mail = f.node("Mail notice", "code", 2, {"jsCode": SETTINGS + GOOGLE + r"""
+return $input.all().map((i) => i.json).filter((m) => m.id && !m.error)
+  .map((m) => ({ json: { text: `New email from ${name(header(m, 'From'))}: ${header(m, 'Subject').slice(0, 120) || '(no subject)'}.` } }));"""}, 1320)
+    f.link(trig, prep)
+    f.link(call, sort)
+    f.link(sort, split_ev)
+    f.link(sort, split_mail)
+    f.link(split_mail, "Call " + meta)
+    f.link(meta, say_mail)
+    f.notify(say_mail, 1540)
+    f.row += 160
+    f.notify(split_ev, 1100, f.row + 140)
+    f.save("google.json")
+
+
+ALL = [ping, text_stats, reminder, info, morning_briefing, routines, watch, alerts, health, phone, google]
 
 if __name__ == "__main__":
     for build in ALL:

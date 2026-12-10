@@ -13,7 +13,7 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
 | 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
 | 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
-| 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push | Done (2026-12-10) |
+| 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push, Gmail (read, drafts) and Calendar | Done (2026-12-10) |
 | 8 | Memory | Next |
 | 9–10 | dashboard, hardening | |
 
@@ -160,6 +160,30 @@ phone = false               # true: push notifications to your phone
 
 **Phone notifications** use ntfy.sh, a free push service with no account. With `phone = true`, setup makes a long random topic name (kept in `data\secrets
 tfy_topic`) and prints it: install the ntfy app on your phone and subscribe to that topic. Anyone who knows the name could read the messages, so keep it private. Reminders and alerts go to your phone when JARVIS isn't running.
+
+### Gmail and Google Calendar
+
+| You say | What happens |
+|---|---|
+| `check my email`, `any new emails?` | how many unread, and who the newest five are from |
+| `summarise my latest email`, `what did Priya email me about` | JARVIS reads it and sums it up (with no tools on offer while the email is in front of it) |
+| `draft an email to my boss saying I'll be late` | the AI writes it, asks yes/no, and saves it in Gmail **Drafts**. JARVIS never sends email: you send it from Gmail |
+| `what's on my calendar tomorrow`, `when's my next meeting` | your Google Calendar |
+| `add Dentist on Friday at 5 pm`, `add Gym at 7 am tomorrow for an hour` | asks yes/no, then adds the event |
+| (on its own) | new important mail is announced (`mail_alerts`), and events 10 minutes ahead (`event_reminder_minutes`) |
+
+The sign-in asks Google for only three permissions: read mail, manage drafts, and read and add calendar events. Google's draft permission technically also allows sending, so the "never sends" rule is enforced in JARVIS instead: no workflow calls Gmail's send function, and a test checks that.
+
+**One-time setup** (about 10 minutes; you sign in yourself, JARVIS never sees your password):
+
+1. Open <https://console.cloud.google.com>, sign in, and create a project named `Jarvis` (top bar, project picker, New project).
+2. **APIs & Services, Library**: enable **Gmail API** and **Google Calendar API**.
+3. **Google Auth Platform** (or "OAuth consent screen"): Get started. App name `Jarvis`, your email as support and contact email, Audience **External**. Under **Audience**, add your own Gmail address as a **test user**.
+4. **Clients, Create client**: type **Web application**, name `n8n`. Under **Authorized redirect URIs** add exactly `http://localhost:5678/rest/oauth2-credential/callback`. Create, and keep the **Client ID** and **Client secret** on screen.
+5. Open n8n at <http://localhost:5678> and sign in. Go to **Credentials**, open **JARVIS Google**, and paste the Client ID and Client secret (leave the other fields as they are). Click **Connect my account**, choose your Google account, then **Continue** past "Google hasn't verified this app" (it's your own app), tick all three permissions, and allow. It should say **Account connected**. Save.
+6. Ask JARVIS `check my email`.
+
+While the app is in **Testing** (step 3), Google ends the sign-in after 7 days, and JARVIS will say so: click **Connect my account** again. To stop that, open **Audience** and click **Publish app**. It stays unverified, and that's fine for your own use.
 
 Only workflows listed in `integrations/workflows/catalog.toml` can be run, each with its own inputs and risk level (`safe`, `confirm` = yes/no, `manual` = approval dialog). Notifications from n8n are shown or spoken, never run as commands. `main.py check` also checks n8n.
 

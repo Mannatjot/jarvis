@@ -30,6 +30,11 @@ from integrations.n8n import (CATALOG_FILE, TOKEN_HEADER, WORKFLOW_DIR, N8nClien
                               create_token, load_catalog)
 
 CRED_ID, CRED_NAME = "jarvisToken00001", "JARVIS token"
+GOOGLE_ID, GOOGLE_NAME = "jarvisGoogleAuth", "JARVIS Google"
+# The least Google access the workflows need: read mail, create drafts, read and add calendar events.
+GOOGLE_SCOPES = " ".join("https://www.googleapis.com/auth/" + s for s in
+                         ("gmail.readonly", "gmail.compose", "calendar.events"))
+OAUTH_CALLBACK = "http://localhost:5678/rest/oauth2-credential/callback"
 
 # country -> currency, for the common cases; anything else falls back to USD
 CURRENCY_OF = {"IN": "INR", "US": "USD", "GB": "GBP", "CA": "CAD", "AU": "AUD", "NZ": "NZD", "JP": "JPY",
@@ -114,6 +119,21 @@ def saved_static_data(container: str, wid: str):
         return None
 
 
+def google_credential(container: str) -> str:
+    """Creates the empty "JARVIS Google" sign-in once. You add your own client ID and secret and
+    click Connect in n8n; a later run never touches it (that would throw your sign-in away)."""
+    out = docker("exec", container, "n8n", "export:credentials", f"--id={GOOGLE_ID}", check=False)
+    if GOOGLE_ID in out:
+        return "kept"
+    cred = [{"id": GOOGLE_ID, "name": GOOGLE_NAME, "type": "oAuth2Api", "data": {
+        "grantType": "authorizationCode", "authUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "accessTokenUrl": "https://oauth2.googleapis.com/token", "clientId": "", "clientSecret": "",
+        "scope": GOOGLE_SCOPES, "authQueryParameters": "access_type=offline&prompt=consent",
+        "authentication": "body"}}]
+    push_and_run(container, json.dumps(cred), "jarvis-google-cred.json", "import:credentials")
+    return "created"
+
+
 def push_and_run(container: str, data: str, name: str, *command: str) -> str:
     """Copy a file into the container, run an n8n command on it, then delete it (it may hold the token)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -155,6 +175,8 @@ def main() -> int:
              "data": {"name": TOKEN_HEADER, "value": token}}]
     push_and_run(c, json.dumps(cred), "jarvis-cred.json", "import:credentials")
     print(f"Credential {CRED_NAME!r} saved in n8n.")
+    print(f"Credential {GOOGLE_NAME!r}: {google_credential(c)} (connect it in n8n to use Gmail and Calendar; "
+          f"redirect URL {OAUTH_CALLBACK})")
 
     inbox = f"http://host.docker.internal:{s.n8n.inbox_port}"
     tz = local_timezone()
@@ -165,7 +187,9 @@ def main() -> int:
     print(f"Home: {s.n8n.home_place or '(not set: weather needs a place each time)'}; news region {country}; "
           f"currency {currency}; phone notifications {'on' if topic else 'off'}")
     values = {"__JARVIS_INBOX__": inbox, "__HOME__": s.n8n.home_place, "__COUNTRY__": country,
-              "__CURRENCY__": currency, "__PHONE_TOPIC__": topic}
+              "__CURRENCY__": currency, "__PHONE_TOPIC__": topic,
+              "__MAIL_ALERTS__": "true" if s.n8n.mail_alerts else "false",
+              "__EVENT_MINUTES__": str(s.n8n.event_reminder_minutes)}
 
     files: dict[str, list] = {}
     for wf in load_catalog(CATALOG_FILE).values():

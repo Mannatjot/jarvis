@@ -166,3 +166,89 @@ def wrap(body: str) -> str:
             "  const busy = /429/.test(String(e?.httpCode || e?.message));\n"
             "  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n"
             "    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}")
+
+
+# ---------------------------------------------------------------- Google: Gmail and Calendar
+# Every Google call goes through an HTTP Request node signed with the "JARVIS Google" OAuth credential;
+# these Code nodes only build the request (into json.url / json.body) and word the answer.
+# There is deliberately nothing here that sends email: drafts only.
+
+GOOGLE = r"""
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const enc = encodeURIComponent;
+const query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')
+  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');
+const name = (from) => { const s = String(from || '').trim(); const m = s.match(/^"?([^"<]+?)"?\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };
+const header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';
+function googleProblem(r) {
+  const e = r && r.error;
+  if (!e) return '';
+  if (!e.status) return "I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).";
+  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';
+  if (e.status === 429) return 'Google is busy, try again in a minute.';
+  if (e.status === 403) return 'Google refused: ' + e.message;
+  return `Google said (${e.status}): ${e.message}`;
+}
+function parseTime(s) {
+  s = str(s).toLowerCase().replace(/(\d)\.(\d)/, '$1:$2').replace(/\./g, '').replace(/\s+/g, ' ')
+    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');
+  if (s === 'noon') return '12:00';
+  if (s === 'midnight') return '00:00';
+  const m = s.match(/^(\d{1,2})(?:[:h](\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = +m[1], mi = +(m[2] || 0);
+  if (m[3] === 'pm' && h < 12) h += 12;
+  if (m[3] === 'am' && h === 12) h = 0;
+  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+}
+const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function parseDay(s, future) {
+  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\b(on|the|of)\b/g, ' ').replace(/(\d)(st|nd|rd|th)\b/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  const today = $now.startOf('day');
+  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;
+  if (s === 'tomorrow') return today.plus({ days: 1 });
+  if (s === 'day after tomorrow') return today.plus({ days: 2 });
+  if (s === 'yesterday') return today.minus({ days: 1 });
+  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);
+  if (m) {
+    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;
+    if (d === 0 && m[1] === 'next ') d = 7;
+    return today.plus({ days: d });
+  }
+  let y, mo, day;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];
+  else if ((m = s.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month
+  else if ((m = s.match(/^(\d{1,2}) ([a-z]{3})[a-z]*(?: (\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];
+  else if ((m = s.match(/^([a-z]{3})[a-z]* (\d{1,2})(?: (\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];
+  else return null;
+  if (y && y < 100) y += 2000;
+  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });
+  if (!d.isValid) return null;
+  if (!y && future && d < today) d = d.plus({ years: 1 });
+  return d;
+}
+const dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);
+  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };
+const clockOf = (d) => d.toFormat('h:mm a');
+function eventLine(e) {
+  const title = String(e.summary || '(no title)').slice(0, 80);
+  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;
+  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;
+}
+"""
+
+# after every Google request node (which returns the full response and never throws on 4xx/5xx):
+# the body, or { error: { status, message } }. No status means no request was made: not signed in, or offline.
+GOOGLE_RESULT = r"""
+return $input.all().map((i) => {
+  const r = i.json || {};
+  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };
+  if (r.statusCode >= 400) {
+    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;
+    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };
+  }
+  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };
+});
+"""

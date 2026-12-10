@@ -49,6 +49,8 @@ country = ""                     # news region like "IN"; empty = from Windows' 
 currency = ""                    # like "INR"; empty = from the country
 briefing_time = ""               # e.g. "07:30" for a spoken briefing every day; empty = off
 phone = false                    # true = notifications to your phone via the free ntfy app (see README)
+mail_alerts = true               # new important Gmail is announced (after connecting Google, see README)
+event_reminder_minutes = 10      # warn this long before calendar events; 0 = off
 
 [desktop]
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app

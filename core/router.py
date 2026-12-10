@@ -196,6 +196,65 @@ def info_request(text: str) -> tuple[str, dict] | None:
         return _wf("health")
     return None
 
+_DAYWORD = (r"(today|tonight|tomorrow|day after tomorrow|(?:next |this |coming )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+            r"\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|"
+            r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?)")
+_MAIL = r"(?:e-?mails?|mails?|gmail|inbox)"
+
+
+def mail_summary_request(text: str) -> tuple[str, dict] | None:
+    """'Summarise my latest email (from X)': JARVIS reads it with mail_read, then the model sums it up
+    with no tools on offer (the email's words must not be able to make JARVIS do anything)."""
+    s = normalize(text)
+    m = re.fullmatch(r"(?:read|summari[sz]e|open|what does|what did|what's in|tell me about)(?: me)?(?: my| the)? "
+                     r"(?:latest|last|newest|most recent|new|recent) (?:e-?mail|mail|message)(?: in my inbox)?"
+                     r"(?: from (?P<a>.+?))?(?: say| about| says)?", s) \
+        or re.fullmatch(r"(?:read|summari[sz]e|open)(?: me)?(?: the| my)?(?: latest| last| new)? (?:e-?mail|mail|message) "
+                        r"from (?P<a>.+)", s) \
+        or re.fullmatch(r"what did (?P<a>.+?) (?:e-?mail|mail|write|send) me(?: about)?", s)
+    if not m:
+        return None
+    who = (m["a"] or "").strip()
+    return "run_workflow", {"name": "mail_read", "inputs": {"from": who} if who else {}}
+
+
+def _google_plan(s: str, original: str) -> Plan | None:
+    def run(name: str, **inputs: str) -> Plan:
+        tool, args = _wf(name, **inputs)
+        return Plan((Action(tool, args),))
+
+    if re.fullmatch(rf"(?:check|read|open)(?: my)? (?:new |unread )?{_MAIL}|(?:do i have|have i got|is there|are there|"
+                    rf"any)(?: any)?(?: new| unread)? (?:e-?mails?|mails?)(?: today)?|what'?s in my inbox|how many "
+                    rf"(?:unread |new )?(?:e-?mails?|mails?)(?: do i have| are there)?|(?:show|list)(?: me)? my "
+                    rf"(?:unread |new )?{_MAIL}", s):
+        return run("mail_check")
+
+    if (m := re.fullmatch(rf"(?:what(?:'s| is) (?:on )?my (?:calendar|schedule|agenda)|(?:show|read|check)(?: me)? my "
+                          rf"(?:calendar|schedule|agenda))(?: (?:for|on))?(?: {_DAYWORD})?", s)) \
+            or (m := re.fullmatch(rf"(?:what do i have|what(?:'s| is) (?:on|happening|planned)|do i have (?:any(?:thing)?|"
+                                  rf"any (?:meetings|events|plans|appointments))|any (?:meetings|events|plans|appointments)"
+                                  rf"|what are my plans)(?: (?:on|for))? {_DAYWORD}", s)):
+        return run("calendar", day=m[1] or "")
+    if re.fullmatch(r"(?:when(?:'s| is)|what(?:'s| is)) my next (?:meeting|event|appointment|call)|what(?:'s| is) next on my "
+                    r"(?:calendar|schedule)|(?:my )?next (?:meeting|event|appointment)", s):
+        return run("calendar_next")
+
+    add = r"(?:add|put|schedule|create|book)(?: an? (?:event|meeting|appointment) (?:called|named|for))?(?: an?)? (?P<title>.+?)"
+    cal = r"(?: (?:to|on|in) (?:my |the )?calendar)?"
+    dur = r"(?: for (?P<n>\d+|an?|one|two|three|half an) (?P<unit>minutes?|hours?|mins?))?"
+    # "at 7 am tomorrow" is tried first, or the title would swallow the time
+    if (m := re.fullmatch(rf"{add}{cal} at (?P<time>{_TIME[1:-1]})(?: (?:on|for))? (?P<date>{_DAYWORD[1:-1]}){dur}{cal}", s)) \
+            or (m := re.fullmatch(rf"{add}{cal}(?: (?:on|for))? (?P<date>{_DAYWORD[1:-1]})(?: at (?P<time>{_TIME[1:-1]}))?{dur}{cal}", s)):
+        minutes = ""
+        if m["n"]:
+            n = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "half an": 0.5}.get(m["n"]) or float(m["n"])
+            minutes = str(int(n * 60 if m["unit"].startswith("h") else n))
+        title = m["title"]
+        i = original.lower().find(title)
+        title = original[i:i + len(title)] if i >= 0 else title             # keep "Dentist" as typed
+        return run("calendar_add", title=title, date=m["date"], time=m["time"] or "", minutes=minutes)
+    return None
+
 
 def _n8n_plan(s: str, original: str) -> Plan | None:
     """Phrases for the n8n background jobs, matched on the whole sentence ("every monday and
@@ -365,6 +424,9 @@ def _clause(s: str, original: str) -> Plan | None:
 
     # never send messages or call people
     if re.match(r"^(send|message|text|e-?mail|mail|call|dial|ring|reply|post|tweet)\b", s):
+        if re.search(r"\b(e-?mails?|mail|gmail)\b", s):
+            return Plan(reply="I never send email myself. I can save it as a Gmail draft for you to check and "
+                              "send: say \"draft an email to\" and who it's for.")
         return Plan(reply="I won't send messages, make calls or post anything myself. I can open the app, "
                           "and you can take it from there.")
 
@@ -518,7 +580,7 @@ def plan(text: str) -> Plan | None:
         return None
     if re.match(r"^(type|dictate)\b", s):      # "type salt and pepper" is one thing to type
         return _clause(s, text)
-    if (job := _n8n_plan(s, text)):
+    if (job := _n8n_plan(s, text)) or (job := _google_plan(s, text)):
         return job
     parts = [p for p in _SPLIT.split(s) if p]
     if len(parts) > 1:

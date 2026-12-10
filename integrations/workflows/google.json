@@ -1,0 +1,1990 @@
+[
+  {
+    "id": "jarvisGoogle0001",
+    "name": "JARVIS Gmail and Calendar",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-mail-check",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "826ab562-98dd-5c8c-9126-5d8cf259190d",
+        "name": "Webhook jarvis-mail-check",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "555aed1c-caad-5d6b-b6cd-4733eb85a8c6",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nreturn [{ json: { url: `${GMAIL}/messages?` + query({ q: 'in:inbox is:unread', maxResults: 50 }) } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "6d77dc25-4fcf-503b-80d8-d96731ab3fb4",
+        "name": "Prepare jarvis-mail-check",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "7e396761-cdfe-5c23-b6bd-15ef3631ac90",
+        "name": "Bad request jarvis-mail-check",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          160
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "78875e17-1b95-5710-9dfc-5ba62def1b98",
+        "name": "Answer jarvis-mail-check",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          160
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "f2adb010-c504-5272-b9f6-6242e4a9fab3",
+        "name": "Go jarvis-mail-check",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "842d8e62-503b-5a0c-8b16-2e545bc08bca",
+        "name": "Call Google jarvis-mail-check 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          80
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "ae8650ad-85a4-5739-9579-3bb15013e2da",
+        "name": "Google jarvis-mail-check 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, problem = googleProblem(r);\nconst ids = (r.messages || []).slice(0, 5).map((m) => m.id);\nif (problem || !ids.length) return [{ json: { url: `${GMAIL}/profile`, skip: true } }];   // harmless read, to reach Format\nreturn ids.map((id) => ({ json: { url: `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` } }));\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "f0cf60b1-30f2-515d-994c-18cda435512b",
+        "name": "Step jarvis-mail-check 2",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "6e75590f-76e5-5127-b225-97e4408686b4",
+        "name": "Call Google jarvis-mail-check 3",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1180,
+          80
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "69cddeba-54df-504b-8efd-632cf994cfec",
+        "name": "Google jarvis-mail-check 3",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1290,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst list = $('Google jarvis-mail-check 1').first().json, problem = googleProblem(list);\nif (problem) return [{ json: { ok: false, say: problem } }];\nconst n = (list.messages || []).length, more = list.nextPageToken ? 'more than 50' : String(n);\nif (!n) return [{ json: { ok: true, unread: 0, say: 'No unread emails in your inbox.' } }];\nconst mails = $input.all().map((i) => i.json).filter((m) => m.id && !m.error)\n  .map((m) => ({ from: name(header(m, 'From')), subject: header(m, 'Subject').slice(0, 120) || '(no subject)' }));\nconst say = `You have ${more} unread email${n === 1 ? '' : 's'}. ` + mails.map((m) => `From ${m.from}: ${m.subject}.`).join(' ')\n  + (n > mails.length ? ` And ${list.nextPageToken ? 'many' : n - mails.length} more.` : '');\nreturn [{ json: { ok: true, unread: n, mails, say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "98ce69c2-e33c-52d4-ac9f-f2cded97e64e",
+        "name": "Format jarvis-mail-check",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1440,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "123318b0-e78b-584d-8b89-426edb603c7e",
+        "name": "Respond jarvis-mail-check",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1660,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-mail-read",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "82ab0d84-e006-548f-bf53-ce0e8541c93d",
+        "name": "Webhook jarvis-mail-read",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          360
+        ],
+        "webhookId": "a2513486-6c4d-5a6c-8563-658f6fcdc9f1",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst from = str(body.from).replace(/[\"()]/g, '').slice(0, 80), about = str(body.about).replace(/[\"()]/g, '').slice(0, 80);\nconst q = ['in:inbox', from && `from:(${from})`, about].filter(Boolean).join(' ');\nreturn [{ json: { url: `${GMAIL}/messages?` + query({ q, maxResults: 1 }), from, about } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "c5b88b08-a4dd-5736-8142-54a10e9718b0",
+        "name": "Prepare jarvis-mail-read",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "a5831c1a-c2e6-51ed-8bbd-9272667dc650",
+        "name": "Bad request jarvis-mail-read",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          520
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "bce82e42-3c7b-58b5-8319-62dee55a3ab0",
+        "name": "Answer jarvis-mail-read",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          520
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "6f611e08-0031-5221-8f5c-1881e43c1ee2",
+        "name": "Go jarvis-mail-read",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "14ea9575-394d-5b81-b692-7118f7d5eeba",
+        "name": "Call Google jarvis-mail-read 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          440
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "3f428be3-ae65-5436-b6e1-dca4cd5b8973",
+        "name": "Google jarvis-mail-read 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, id = ((r.messages || [])[0] || {}).id;\nif (googleProblem(r) || !id) return [{ json: { url: `${GMAIL}/profile`, skip: true } }];\nreturn [{ json: { url: `${GMAIL}/messages/${id}?format=full` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "f436e7bb-fd83-527b-a797-c65bd8f98755",
+        "name": "Step jarvis-mail-read 2",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "5fa904dc-2f00-52ef-b473-5a76297b1ee1",
+        "name": "Call Google jarvis-mail-read 3",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1180,
+          440
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "59f880c8-e190-510a-8325-be485ff062ef",
+        "name": "Google jarvis-mail-read 3",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1290,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst list = $('Google jarvis-mail-read 1').first().json, problem = googleProblem(list);\nconst asked = $('Prepare jarvis-mail-read').first().json;\nif (problem) return [{ json: { ok: false, say: problem } }];\nif (!(list.messages || []).length) return [{ json: { ok: false, say: 'I found no email' + (asked.from ? ` from ${asked.from}` : '') + (asked.about ? ` about ${asked.about}` : '') + '.' } }];\nconst m = $input.first().json;\nif (m.error) return [{ json: { ok: false, say: googleProblem(m) } }];\nconst b64 = (d) => Buffer.from(String(d || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');\nfunction find(part, type) {\n  if (!part) return '';\n  if (part.mimeType === type && part.body && part.body.data) return b64(part.body.data);\n  for (const p of part.parts || []) { const t = find(p, type); if (t) return t; }\n  return '';\n}\nlet text = find(m.payload, 'text/plain');\nif (!text) text = find(m.payload, 'text/html').replace(/<(script|style)[\\s\\S]*?<\\/\\1>/gi, ' ').replace(/<br\\s*\\/?>|<\\/p>/gi, '\\n')\n  .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, \"'\").replace(/&quot;/g, '\"');\ntext = (text || m.snippet || '').replace(/\\r/g, '').replace(/\\n{3,}/g, '\\n\\n').replace(/[ \\t]+/g, ' ').trim().slice(0, 2000);\nreturn [{ json: { ok: true, from: header(m, 'From').slice(0, 120), subject: header(m, 'Subject').slice(0, 200),\n                  date: header(m, 'Date'), text } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "1c440dff-4c0f-5625-9de1-b9f9421f6a83",
+        "name": "Format jarvis-mail-read",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1440,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "987aef1c-fd6e-5ac1-a512-c72ee99b8558",
+        "name": "Respond jarvis-mail-read",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1660,
+          360
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-mail-draft",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "6d787931-90c2-5c21-a84f-24026ab280b8",
+        "name": "Webhook jarvis-mail-draft",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          720
+        ],
+        "webhookId": "1ec7f4b2-e01e-5510-b6c0-b97aeae59aec",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst to = str(body.to).slice(0, 200), subject = str(body.subject).replace(/[\\r\\n]+/g, ' ').slice(0, 200);\nconst text = str(body.body).slice(0, 8000);\nif (!text) return [{ json: { ok: false, say: 'What should the email say?' } }];\nconst addr = /^[^\\s@<>,;]+@[^\\s@<>,;]+\\.[a-z]{2,}$/i.test(to) ? to : '';\nconst word = (s) => /^[\\x00-\\x7f]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;\nconst mime = [addr ? `To: ${addr}` : '', `Subject: ${word(subject)}`, 'MIME-Version: 1.0',\n              'Content-Type: text/plain; charset=\"UTF-8\"', 'Content-Transfer-Encoding: base64', '',\n              Buffer.from(text, 'utf8').toString('base64')].filter((l, i) => l || i > 2).join('\\r\\n');\nconst raw = Buffer.from(mime, 'utf8').toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');\nreturn [{ json: { url: `${GMAIL}/drafts`, body: { message: { raw } }, to, addr, subject } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "7617a718-f8c4-51bc-a94b-df7fcbf42869",
+        "name": "Prepare jarvis-mail-draft",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          720
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "124452f8-1703-5e36-a83a-944602e97f8b",
+        "name": "Bad request jarvis-mail-draft",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          880
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "1f0d11b4-be47-5031-9170-9b152543bfa6",
+        "name": "Answer jarvis-mail-draft",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          880
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "ef215f14-4747-5c84-a605-261bd1158bf9",
+        "name": "Go jarvis-mail-draft",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          720
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}"
+        },
+        "id": "a78c313d-7ddd-5187-97a9-cb83bd162e11",
+        "name": "Call Google jarvis-mail-draft 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          800
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "98415d61-15ae-59ba-b0de-2f885f188a15",
+        "name": "Google jarvis-mail-draft 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          720
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, asked = $('Prepare jarvis-mail-draft').first().json, problem = googleProblem(r);\nif (problem) return [{ json: { ok: false, say: problem } }];\nconst who = asked.addr ? ` to ${asked.addr}` : asked.to ? ` for ${asked.to} (add their address in Gmail)` : ' (with no recipient yet)';\nreturn [{ json: { ok: true, draft: r.id, say: `Saved a draft${who} in Gmail${asked.subject ? `: ${asked.subject}` : ''}. I won't send it; open Gmail's Drafts to check and send it yourself.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "8cab9874-fbac-516b-937b-874387f2c3e9",
+        "name": "Format jarvis-mail-draft",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          720
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "cd0d9596-bbb7-5940-821e-b63a273b33c5",
+        "name": "Respond jarvis-mail-draft",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1140,
+          720
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-calendar",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "3ff04a9f-3659-51f8-b009-4f624413b46e",
+        "name": "Webhook jarvis-calendar",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          1080
+        ],
+        "webhookId": "9146bc29-5971-51de-b52d-3e703448501f",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst d = parseDay(body.day, false);\nif (!d) return [{ json: { ok: false, say: `I didn't understand the day \"${str(body.day)}\". Try today, tomorrow, Friday or 12 December.` } }];\nreturn [{ json: { day: d.toISODate(), url: `${CAL}?` + query({ timeMin: d.toISO(), timeMax: d.plus({ days: 1 }).toISO(),\n                                                               singleEvents: 'true', orderBy: 'startTime', maxResults: 25 }) } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "8dead2dd-7294-592f-a2e9-39d6b0cd176d",
+        "name": "Prepare jarvis-calendar",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          1080
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "d82d7e30-8f21-5cee-b884-be02972b1942",
+        "name": "Bad request jarvis-calendar",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1240
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "e4aed95a-494f-5f67-81e2-eccdedb78537",
+        "name": "Answer jarvis-calendar",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          1240
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "4a716a45-6090-512e-871e-a80852003908",
+        "name": "Go jarvis-calendar",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1080
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "26b7d39c-0a99-5170-85c3-be9f4fcc1457",
+        "name": "Call Google jarvis-calendar 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          1160
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "112d2eea-a9e4-5adc-a1f1-488d32ca377d",
+        "name": "Google jarvis-calendar 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          1080
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, problem = googleProblem(r);\nif (problem) return [{ json: { ok: false, say: problem } }];\nconst d = DateTime.fromISO($('Prepare jarvis-calendar').first().json.day, { zone: $now.zone });\nconst events = (r.items || []).filter((e) => e.status !== 'cancelled');\nconst when = dayName(d), When = when[0].toUpperCase() + when.slice(1);\nif (!events.length) return [{ json: { ok: true, events: [], say: `Nothing on your calendar ${/^\\w+day$/.test(when) && when !== 'today' && when !== 'yesterday' ? 'on ' + when : when}.` } }];\nconst say = `${When} you have ${events.length} event${events.length === 1 ? '' : 's'}: ` + events.map(eventLine).join('; ') + '.';\nreturn [{ json: { ok: true, events: events.map((e) => ({ title: e.summary, start: e.start, end: e.end, place: e.location })), say } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "b2ccc1c2-ea92-56bc-8ee4-8f0c5412aede",
+        "name": "Format jarvis-calendar",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          1080
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "2146bb45-d21e-52c1-8fb5-4251b0f5b30e",
+        "name": "Respond jarvis-calendar",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1140,
+          1080
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-calendar-next",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "693fa8b4-d8a8-5777-affa-6862276222f5",
+        "name": "Webhook jarvis-calendar-next",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          1440
+        ],
+        "webhookId": "e35c2d5f-e876-5352-b168-7366069a15cb",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nreturn [{ json: { url: `${CAL}?` + query({ timeMin: $now.toISO(), timeMax: $now.plus({ days: 60 }).toISO(),\n                                           singleEvents: 'true', orderBy: 'startTime', maxResults: 5 }) } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "d1d96c06-c96c-5133-be10-e565047c7feb",
+        "name": "Prepare jarvis-calendar-next",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          1440
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "3ced3f99-9948-5c66-9cc0-4b392dac63a8",
+        "name": "Bad request jarvis-calendar-next",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1600
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "504b5975-ea1f-5015-bd5c-1d18c957eae8",
+        "name": "Answer jarvis-calendar-next",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          1600
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "6605ff4a-c592-5c21-bca9-68cf951177f9",
+        "name": "Go jarvis-calendar-next",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1440
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "ba45acff-5dee-533a-a12f-7b51145721e0",
+        "name": "Call Google jarvis-calendar-next 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          1520
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "b2b97874-a94a-5d9d-b8db-014915fbc277",
+        "name": "Google jarvis-calendar-next 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          1440
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, problem = googleProblem(r);\nif (problem) return [{ json: { ok: false, say: problem } }];\nconst e = (r.items || []).find((x) => x.status !== 'cancelled' && x.start && x.start.dateTime);\nif (!e) return [{ json: { ok: true, say: 'Nothing with a set time on your calendar in the next 60 days.' } }];\nconst t = DateTime.fromISO(e.start.dateTime, { zone: $now.zone });\nconst mins = Math.round(t.diff($now, 'minutes').minutes);\nconst soon = mins <= 0 ? ', happening now' : mins < 90 ? `, in ${mins} minute${mins === 1 ? '' : 's'}` : '';\nreturn [{ json: { ok: true, event: { title: e.summary, start: e.start, place: e.location },\n  say: `Your next event is ${e.summary || '(no title)'}, ${dayName(t)} at ${clockOf(t)}${soon}` + (e.location ? `, at ${String(e.location).slice(0, 80)}` : '') + '.' } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "5069ff64-779f-5cf8-8480-f64521008a9e",
+        "name": "Format jarvis-calendar-next",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          1440
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "7ff7b997-0358-5a21-b976-dfd3dd63496c",
+        "name": "Respond jarvis-calendar-next",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1140,
+          1440
+        ]
+      },
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-calendar-add",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "03a27806-68ed-54de-80e5-6a0c05b211c1",
+        "name": "Webhook jarvis-calendar-add",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          1800
+        ],
+        "webhookId": "cc1aece5-cfd2-511b-ab87-c5722f20cbd9",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst title = str(body.title).replace(/[\\r\\n]+/g, ' ').slice(0, 150);\nif (!title) return [{ json: { ok: false, say: 'What should the event be called?' } }];\nconst d = parseDay(body.date, true);\nif (!d) return [{ json: { ok: false, say: `I didn't understand the date \"${str(body.date)}\". Try tomorrow, Friday or 12 December.` } }];\nconst place = str(body.place).slice(0, 150);\nlet ev, when;\nif (str(body.time)) {\n  const t = parseTime(body.time);\n  if (!t) return [{ json: { ok: false, say: `I didn't understand the time \"${str(body.time)}\". Try 5 pm or 17:30.` } }];\n  const [h, mi] = t.split(':').map(Number);\n  const minutes = Math.min(Math.max(parseInt(str(body.minutes), 10) || 60, 5), 24 * 60);\n  const start = d.set({ hour: h, minute: mi });\n  if (start < $now.minus({ minutes: 5 })) return [{ json: { ok: false, say: `${dayName(start)} at ${clockOf(start)} has already passed.` } }];\n  ev = { start: { dateTime: start.toISO(), timeZone: $now.zoneName }, end: { dateTime: start.plus({ minutes }).toISO(), timeZone: $now.zoneName } };\n  when = `${dayName(start)} at ${clockOf(start)}`;\n} else {\n  ev = { start: { date: d.toISODate() }, end: { date: d.plus({ days: 1 }).toISODate() } };\n  when = `${dayName(d)}, all day`;\n}\nreturn [{ json: { url: CAL, body: { summary: title, ...(place ? { location: place } : {}), ...ev }, title, when } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "06827237-d4a2-5fa9-b4d6-17dcb18d1d27",
+        "name": "Prepare jarvis-calendar-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          1800
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => !i.json.url);"
+        },
+        "id": "8e0ccca4-f608-5383-9df8-c3a42663218d",
+        "name": "Bad request jarvis-calendar-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1960
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "3f8e8d54-d058-58b2-836b-78e3ef74ce6b",
+        "name": "Answer jarvis-calendar-add",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          660,
+          1960
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "769f6b06-deb9-5c5c-add5-a0c87133d52c",
+        "name": "Go jarvis-calendar-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          440,
+          1800
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.body) }}"
+        },
+        "id": "8ed01a9f-7d2b-5acf-bf56-b26d4e4cccc7",
+        "name": "Call Google jarvis-calendar-add 1",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          660,
+          1880
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "e957ddac-9533-59a0-8739-067c94e15dac",
+        "name": "Google jarvis-calendar-add 1",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          770,
+          1800
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "try {\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst r = $input.first().json, asked = $('Prepare jarvis-calendar-add').first().json, problem = googleProblem(r);\nif (problem) return [{ json: { ok: false, say: problem } }];\nreturn [{ json: { ok: true, event: r.id, link: r.htmlLink, say: `Added ${asked.title} to your calendar, ${asked.when}.` } }];\n} catch (e) {\n  const busy = /429/.test(String(e?.httpCode || e?.message));\n  return [{ json: { ok: false, error: true, say: busy ? 'That data service is busy, try again in a minute.'\n    : 'That didn\\'t work: ' + String(e.message || e).slice(0, 160) } }];\n}"
+        },
+        "id": "90dcb358-4f4b-5aaf-a33c-beb3316625fb",
+        "name": "Format jarvis-calendar-add",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          920,
+          1800
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "908cc5cb-2831-59b6-bbd8-86a941111963",
+        "name": "Respond jarvis-calendar-add",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          1140,
+          1800
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 5
+              }
+            ]
+          }
+        },
+        "id": "5d179027-c56e-5155-aa21-ae7e04ac8e44",
+        "name": "Every 5 minutes",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst out = [];\nif ('__MAIL_ALERTS__' === 'true')\n  out.push({ json: { kind: 'mail', url: `${GMAIL}/messages?` + query({ q: 'in:inbox is:unread is:important newer_than:1d', maxResults: 10 }) } });\nconst ahead = Number('__EVENT_MINUTES__') || 0;\nif (ahead > 0)\n  out.push({ json: { kind: 'events', ahead, url: `${CAL}?` + query({ timeMin: $now.toISO(), timeMax: $now.plus({ minutes: ahead + 6 }).toISO(),\n                                                                     singleEvents: 'true', orderBy: 'startTime', maxResults: 10 }) } });\nreturn out;"
+        },
+        "id": "f8d5d300-9c06-571e-a84f-8f43698dee39",
+        "name": "Prepare checks",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "47aebbd4-ef1c-59af-b63c-1d44f7fbe934",
+        "name": "Call Google checks",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          440,
+          2240
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "541d415c-68e5-5bd2-8083-0e8398a67ece",
+        "name": "Google checks",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          550,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nconst sd = $getWorkflowStaticData('global');\nsd.mail = sd.mail || null; sd.events = sd.events || {};\nconst asked = $('Prepare checks').all(), got = $input.all(), out = [];\nfor (let i = 0; i < got.length; i++) {\n  const a = (asked[i] || {}).json || {}, r = got[i].json;\n  if (r.error) continue;                                   // not connected or offline: stay quiet\n  if (a.kind === 'mail') {\n    const ids = (r.messages || []).map((m) => m.id);\n    const first = sd.mail === null;                        // the first check only learns what's already there\n    const seen = new Set(sd.mail || []);\n    if (!first) for (const id of ids.filter((x) => !seen.has(x)).slice(0, 3))\n      out.push({ json: { url: `${GMAIL}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` } });\n    sd.mail = [...new Set([...ids, ...(sd.mail || [])])].slice(0, 200);\n  }\n  if (a.kind === 'events') {\n    for (const e of r.items || []) {\n      if (!e.start || !e.start.dateTime || e.status === 'cancelled') continue;\n      const t = DateTime.fromISO(e.start.dateTime, { zone: $now.zone });\n      const mins = Math.round(t.diff($now, 'minutes').minutes), key = e.id + '@' + e.start.dateTime;\n      if (mins >= 0 && mins <= a.ahead && !sd.events[key]) {\n        sd.events[key] = Date.now();\n        out.push({ json: { text: `In ${mins} minute${mins === 1 ? '' : 's'}: ${e.summary || 'an event'}` + (e.location ? `, at ${String(e.location).slice(0, 60)}` : '') + '.' } });\n      }\n    }\n    for (const [k, v] of Object.entries(sd.events)) if (Date.now() - v > 2 * 86400000) delete sd.events[k];\n  }\n}\nreturn out;"
+        },
+        "id": "5e729618-66b2-5327-9a9f-09b84594cfeb",
+        "name": "What's new",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          660,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.text);"
+        },
+        "id": "d2b0579b-26ef-5f84-8a8b-40e8f141bbd3",
+        "name": "Event reminders",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          880,
+          2320
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.url);"
+        },
+        "id": "74fcda3c-4589-508e-9ef0-90264816855b",
+        "name": "New mail",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          880,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $json.url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "oAuth2Api",
+          "options": {
+            "timeout": 20000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "303daf40-f1b8-57d0-a8e8-f14ae1da37d4",
+        "name": "Call Google new mail",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1100,
+          2240
+        ],
+        "credentials": {
+          "oAuth2Api": {
+            "id": "jarvisGoogleAuth",
+            "name": "JARVIS Google"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nreturn $input.all().map((i) => {\n  const r = i.json || {};\n  if (r.statusCode === undefined) return { json: { error: { status: 0, message: 'no response' } } };\n  if (r.statusCode >= 400) {\n    const b = r.body || {}, m = (b.error && (b.error.message || b.error.status)) || b.error_description || b.error || r.statusMessage;\n    return { json: { error: { status: r.statusCode, message: String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 200) } } };\n  }\n  return { json: r.body && typeof r.body === 'object' ? r.body : { value: r.body } };\n});\n"
+        },
+        "id": "ffa15c1e-8231-5809-83c7-8b34463d36e2",
+        "name": "Google new mail",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1210,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst HOME = '__HOME__'.trim();\nconst COUNTRY = ('__COUNTRY__'.trim() || 'US').toUpperCase();\nconst CURRENCY = ('__CURRENCY__'.trim() || 'usd').toLowerCase();\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nconst sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));\nconst http = async (opts) => {          // free services limit how often they're asked: one retry on 429\n  try { return await this.helpers.httpRequest({ timeout: 12000, ...opts }); }\n  catch (e) {\n    if (!/429/.test(String(e?.httpCode || e?.message))) throw e;\n    await sleep(2500);\n    return await this.helpers.httpRequest({ timeout: 12000, ...opts });\n  }\n};\nconst body = ($input.first().json.body || {});\nconst str = (v) => String(v ?? '').trim();\nconst r0 = (n) => Math.round(Number(n));\nconst money = (n, cur) => {\n  const v = Number(n);\n  const digits = v >= 100 ? 0 : v >= 1 ? 2 : 6;\n  return `${v.toLocaleString('en-US', { maximumFractionDigits: digits })} ${String(cur).toUpperCase()}`;\n};\n\nconst GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';\nconst CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';\nconst enc = encodeURIComponent;\nconst query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')\n  .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');\nconst name = (from) => { const s = String(from || '').trim(); const m = s.match(/^\"?([^\"<]+?)\"?\\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };\nconst header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';\nfunction googleProblem(r) {\n  const e = r && r.error;\n  if (!e) return '';\n  if (!e.status) return \"I couldn't reach Google. If you haven't yet, connect the JARVIS Google sign-in in n8n (localhost:5678, Credentials).\";\n  if (e.status === 401) return 'The Google sign-in has expired or was removed. Open n8n at localhost:5678, Credentials, JARVIS Google, and click Connect my account again.';\n  if (e.status === 429) return 'Google is busy, try again in a minute.';\n  if (e.status === 403) return 'Google refused: ' + e.message;\n  return `Google said (${e.status}): ${e.message}`;\n}\nfunction parseTime(s) {\n  s = str(s).toLowerCase().replace(/(\\d)\\.(\\d)/, '$1:$2').replace(/\\./g, '').replace(/\\s+/g, ' ')\n    .replace(/ in the morning$/, ' am').replace(/ in the (afternoon|evening)$| at night$| tonight$/, ' pm');\n  if (s === 'noon') return '12:00';\n  if (s === 'midnight') return '00:00';\n  const m = s.match(/^(\\d{1,2})(?:[:h](\\d{2}))?\\s*(am|pm)?$/);\n  if (!m) return null;\n  let h = +m[1], mi = +(m[2] || 0);\n  if (m[3] === 'pm' && h < 12) h += 12;\n  if (m[3] === 'am' && h === 12) h = 0;\n  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;\n}\nconst MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nfunction parseDay(s, future) {\n  s = str(s).toLowerCase().replace(/[,.]/g, ' ').replace(/\\b(on|the|of)\\b/g, ' ').replace(/(\\d)(st|nd|rd|th)\\b/g, '$1')\n    .replace(/\\s+/g, ' ').trim();\n  const today = $now.startOf('day');\n  if (!s || s === 'today' || s === 'tonight' || s === 'this evening') return today;\n  if (s === 'tomorrow') return today.plus({ days: 1 });\n  if (s === 'day after tomorrow') return today.plus({ days: 2 });\n  if (s === 'yesterday') return today.minus({ days: 1 });\n  let m = s.match(/^(next |this |coming )?(mon|tue|wed|thu|fri|sat|sun)[a-z]*$/);\n  if (m) {\n    let d = (['mon','tue','wed','thu','fri','sat','sun'].indexOf(m[2]) + 1 - today.weekday + 7) % 7;\n    if (d === 0 && m[1] === 'next ') d = 7;\n    return today.plus({ days: d });\n  }\n  let y, mo, day;\n  if ((m = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];\n  else if ((m = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](\\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month\n  else if ((m = s.match(/^(\\d{1,2}) ([a-z]{3})[a-z]*(?: (\\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];\n  else if ((m = s.match(/^([a-z]{3})[a-z]* (\\d{1,2})(?: (\\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];\n  else return null;\n  if (y && y < 100) y += 2000;\n  let d = DateTime.fromObject({ year: y || today.year, month: mo, day }, { zone: $now.zone });\n  if (!d.isValid) return null;\n  if (!y && future && d < today) d = d.plus({ years: 1 });\n  return d;\n}\nconst dayName = (d) => { const t = $now.startOf('day'); const n = Math.round(d.startOf('day').diff(t, 'days').days);\n  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 1 && n < 7 ? d.toFormat('cccc') : d.toFormat('cccc d LLLL'); };\nconst clockOf = (d) => d.toFormat('h:mm a');\nfunction eventLine(e) {\n  const title = String(e.summary || '(no title)').slice(0, 80);\n  if (e.start && e.start.date && !e.start.dateTime) return `all day: ${title}`;\n  return `${clockOf(DateTime.fromISO(e.start.dateTime, { zone: $now.zone }))} ${title}`;\n}\n\nreturn $input.all().map((i) => i.json).filter((m) => m.id && !m.error)\n  .map((m) => ({ json: { text: `New email from ${name(header(m, 'From'))}: ${header(m, 'Subject').slice(0, 120) || '(no subject)'}.` } }));"
+        },
+        "id": "43f75890-45dd-57b2-8c7b-600b961cea50",
+        "name": "Mail notice",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1320,
+          2160
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "52cd43b0-521d-5252-bc77-50b5d341a801",
+        "name": "Tell JARVIS (Mail notice)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1540,
+          2160
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Mail notice').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "0377b2b4-ad5e-5876-ac28-427579ed7f9c",
+        "name": "Phone instead (Mail notice)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1780,
+          2280
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "id": "9b5b6a77-4926-5075-aac9-b044af0c33aa",
+        "name": "Tell JARVIS (Event reminders)",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1100,
+          2460
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "\nconst PHONE_TOPIC = '__PHONE_TOPIC__'.trim();\nif (!PHONE_TOPIC) return [];\nconst out = [];\nconst sent = $('Event reminders').all();          // the items that were meant for JARVIS, in the same order\nfor (let i = 0; i < $input.all().length; i++) {\n  const text = String(((sent[i] || {}).json || {}).text || '').slice(0, 1000);\n  if (!text) continue;\n  await this.helpers.httpRequest({ method: 'POST', url: `https://ntfy.sh/${PHONE_TOPIC}`, body: text,\n                                   headers: { Title: 'JARVIS', Tags: 'robot' }, timeout: 12000 });\n  out.push({ json: { phoned: true } });\n}\nreturn out;\n"
+        },
+        "id": "81134b45-ada5-53f1-a727-196f0c9ca2c1",
+        "name": "Phone instead (Event reminders)",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1340,
+          2580
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook jarvis-mail-check": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-mail-check": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-mail-check": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-mail-check 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-mail-check 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-mail-check": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-mail-check 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-mail-check 1": {
+        "main": [
+          [
+            {
+              "node": "Step jarvis-mail-check 2",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-mail-check 3": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-mail-check 3",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Step jarvis-mail-check 2": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-mail-check 3",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-mail-check 3": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-mail-check": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-mail-check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-mail-read": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-mail-read": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-mail-read": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-mail-read 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-mail-read 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-mail-read": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-mail-read 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-mail-read 1": {
+        "main": [
+          [
+            {
+              "node": "Step jarvis-mail-read 2",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-mail-read 3": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-mail-read 3",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Step jarvis-mail-read 2": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-mail-read 3",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-mail-read 3": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-mail-read": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-mail-read",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-mail-draft": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-mail-draft": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-mail-draft": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-mail-draft 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-mail-draft 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-mail-draft": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-mail-draft 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-mail-draft 1": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-mail-draft": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-mail-draft",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-calendar": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-calendar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-calendar": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-calendar",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-calendar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-calendar": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-calendar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-calendar 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-calendar 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-calendar": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-calendar 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-calendar 1": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-calendar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-calendar": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-calendar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-calendar-next": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-calendar-next": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-calendar-next": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-calendar-next 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-calendar-next 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-calendar-next": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-calendar-next 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-calendar-next 1": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-calendar-next": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-calendar-next",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook jarvis-calendar-add": {
+        "main": [
+          [
+            {
+              "node": "Prepare jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare jarvis-calendar-add": {
+        "main": [
+          [
+            {
+              "node": "Bad request jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Go jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Bad request jarvis-calendar-add": {
+        "main": [
+          [
+            {
+              "node": "Answer jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google jarvis-calendar-add 1": {
+        "main": [
+          [
+            {
+              "node": "Google jarvis-calendar-add 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Go jarvis-calendar-add": {
+        "main": [
+          [
+            {
+              "node": "Call Google jarvis-calendar-add 1",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google jarvis-calendar-add 1": {
+        "main": [
+          [
+            {
+              "node": "Format jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Format jarvis-calendar-add": {
+        "main": [
+          [
+            {
+              "node": "Respond jarvis-calendar-add",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google checks": {
+        "main": [
+          [
+            {
+              "node": "Google checks",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare checks": {
+        "main": [
+          [
+            {
+              "node": "Call Google checks",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Call Google new mail": {
+        "main": [
+          [
+            {
+              "node": "Google new mail",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Every 5 minutes": {
+        "main": [
+          [
+            {
+              "node": "Prepare checks",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google checks": {
+        "main": [
+          [
+            {
+              "node": "What's new",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "What's new": {
+        "main": [
+          [
+            {
+              "node": "Event reminders",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "New mail",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "New mail": {
+        "main": [
+          [
+            {
+              "node": "Call Google new mail",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Google new mail": {
+        "main": [
+          [
+            {
+              "node": "Mail notice",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mail notice": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Mail notice)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Mail notice)": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Mail notice)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Event reminders": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS (Event reminders)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Tell JARVIS (Event reminders)": {
+        "main": [
+          [],
+          [
+            {
+              "node": "Phone instead (Event reminders)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "saveDataSuccessExecution": "none",
+      "saveManualExecutions": false
+    },
+    "pinData": {},
+    "tags": []
+  }
+]
