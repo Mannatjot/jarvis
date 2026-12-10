@@ -126,6 +126,16 @@ async def test_announcement_is_spoken_with_the_wake_word_off():
     assert a.tts.said == ["Your timer is done."] and State.SPEAKING in states
 
 
+
+def test_turning_the_wake_word_on_forgets_old_audio():
+    """The wake model's buffer still holds audio from before it was switched off."""
+    wake = CountingWake()
+    a, _ = assistant(None, FakeSTT(), None, wake=wake)
+    before = wake.resets
+    a.set_wake(False)
+    a.set_wake(True)
+    assert wake.resets == before + 1
+
 def test_speaker_levels():
     t = np.arange(1024)
     sine = (8000 * np.sin(t / 5)).astype(np.int16)
@@ -141,3 +151,46 @@ async def test_load_voice_reports_a_missing_model(tmp_path):
     s = Settings(paths=Paths(models=tmp_path))
     with pytest.raises(FileNotFoundError):
         await load_voice(s)
+
+
+# ---------------------------------------------------------------- loading the models
+
+def test_model_loading_runs_off_the_loop_and_returns_results():
+    from voice.stack import in_daemon_thread
+    assert asyncio.run(in_daemon_thread(lambda: 42)) == 42
+    with pytest.raises(ZeroDivisionError):
+        asyncio.run(in_daemon_thread(lambda: 1 / 0))
+
+
+def test_quitting_during_model_loading_does_not_wait_for_it():
+    """Quit right after start used to wait ~5 s for Whisper to finish loading."""
+    import threading
+    import time
+    from voice.stack import in_daemon_thread
+    release = threading.Event()
+
+    async def main():
+        task = asyncio.ensure_future(in_daemon_thread(lambda: release.wait(10)))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    start = time.monotonic()
+    asyncio.run(main())
+    took = time.monotonic() - start
+    release.set()
+    assert took < 2
+
+
+def test_whisper_loads_offline(monkeypatch, tmp_path):
+    """No check with huggingface.co at each start: the model is already on disk."""
+    import sys
+    import types
+    from voice.speech_to_text import SpeechToText
+    seen = {}
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = lambda *a, **k: seen.update(k) or object()
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+    SpeechToText("small", tmp_path).load()
+    assert seen.get("local_files_only") is True

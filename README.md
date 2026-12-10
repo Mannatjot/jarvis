@@ -15,7 +15,8 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
 | 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push, Gmail (read, drafts) and Calendar | Done (2026-12-10) |
 | 8 | Memory: preferences, facts, task context, saved places, custom commands, conversation log, often-used apps | Done (2026-12-10) |
-| 9 | Dashboard | Next |
+| 9a | Floating JARVIS: runs in the background with a tray icon, an animated orb, a reply bubble and a compact panel | Done (2026-12-10) |
+| 9b | Dashboard: memory, permissions and settings screens | Next |
 | 10 | Hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
@@ -36,7 +37,8 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe main.py check   # Is Ollama up? Loads the model; shows speed and GPU share
 .\.venv\Scripts\python.exe main.py chat    # type commands/questions; JARVIS acts on the PC. Ctrl+C stops a request
-.\.venv\Scripts\python.exe main.py voice   # talk: "Hey Jarvis, open Spotify". Ctrl+C quits
+.\.venv\Scripts\python.exe main.py background   # the floating JARVIS (below); --quit stops it
+.\.venv\Scripts\python.exe main.py voice   # talk in this terminal instead: "Hey Jarvis, open Spotify". Ctrl+C quits
 .\.venv\Scripts\python.exe main.py mic     # 10-second microphone + wake word check
 .\.venv\Scripts\python.exe main.py audit   # the last 25 actions from the audit log
 ```
@@ -47,12 +49,12 @@ Everything runs on this PC, on the CPU, so the GPU stays free for Qwen.
 
 | Part | What | Speed here |
 |---|---|---|
-| Wake word | openWakeWord `hey_jarvis` | about 2 ms per 80 ms of audio |
+| Wake word | openWakeWord `hey_jarvis` | about 2–6 ms per 80 ms of audio |
 | End of speech | Silero VAD, 0.8 s of silence ends a sentence | about 1 ms per 80 ms |
 | Speech to text | faster-whisper `small`, int8 | 5 s of speech in about 1.3 s (`base`: 0.45 s) |
 | Text to speech | Piper `en_GB-alan-medium` | a sentence in about 0.1 s |
 
-Waiting for the wake word uses about 4–5 % of one CPU core and about 600 MB of memory.
+Waiting for the wake word uses about 4.5 % of one CPU core (the wake word model takes about 5 ms per 80 ms of audio here) and 600–700 MB of memory.
 
 - If "Hey Jarvis" scores between `wake_confirm` (0.3) and `wake_threshold` (0.5), Whisper checks the last 2 seconds and wakes only if it heard "Jarvis". This catches accents the wake word model is unsure about without waking on "Hey Travis".
 - `main.py mic` shows your scores live; `scripts\mic_diagnose.py` records a 20-second clip and analyses it offline.
@@ -221,6 +223,31 @@ From a terminal:
 
 Settings are under `[memory]`: `log_conversations = false` stops the conversation log, and `prompt_chars` sets how much of the memory the AI sees.
 
+## Floating JARVIS
+
+`main.py background` runs JARVIS without a terminal: a tray icon, and an orb in the bottom-right corner that appears when it hears "Jarvis" and fades out after 10 seconds of quiet. It is the same assistant as `main.py voice` (same tools, memory and approvals), with a window on top.
+
+```powershell
+.\.venv\Scripts\pythonw.exe main.py background          # start it (pythonw: no console window)
+.\.venv\Scripts\python.exe main.py background --quit    # stop it from a terminal
+.\.venv\Scripts\python.exe main.py avatar-demo           # just the orb, cycling its states
+.\.venv\Scripts\python.exe scripts\wake_calibrate.py     # say phrases; prints each one's wake score
+```
+
+- **Orb.** Cyan rings for listening, orbiting dots for thinking, a level meter for speaking, a gold sweep while it runs a tool, red on an error. Drag it anywhere; it remembers where. Click it to open the panel.
+- **Bubble.** Above the orb: what it's doing, what it heard and its answer. Questions ("Add this event?") get Yes and No buttons; you can also answer out loud.
+- **Panel.** The last 30 exchanges, a box to type commands, a mic button (talk without the wake word) and Stop. Esc or × closes it; JARVIS keeps running.
+- **Tray.** Click the icon to talk. Right-click: Show JARVIS (the panel), Wake word (on/off), Microphone, Start with Windows, Restart, Quit. The tooltip says when the microphone has a problem.
+- **Ctrl+Alt+J** talks to JARVIS from anywhere (`summon_hotkey`). The emergency stop hotkey works as before.
+- **One at a time.** Starting it again shows the running one's panel instead.
+- **Start with Windows** adds `JARVIS Assistant.lnk` to your Startup folder. If the old Chrome Jarvis also starts with Windows, it offers to move that one's shortcut to `C:\Users\Lenovo\Jarvis\disabled-startup\` (moved, never deleted; move it back to undo).
+- **Wake word off:** nothing listens to the microphone until you click the tray icon, press the hotkey or the panel's mic.
+- **Typed commands** are answered on screen only; set `speak_typed_replies = true` to hear them too.
+
+Settings are under `[ui]` (`hide_after`, `summon_hotkey`, `speak_typed_replies`, `avatar_size`) and `[voice]` (`wake_enabled`, `input_device`). Tray choices are saved to `config/local_settings.toml`.
+
+Cost while idle (orb hidden, listening for the wake word), measured over 10 minutes: 4.5 % of one CPU core (0.3 % of the whole CPU) and about 700 MB of memory. Almost all of that is the wake word model; with the wake word off the microphone is closed. Drawing the orb costs 2–5 % of one core while it is on screen, on the CPU (no GPU).
+
 ## How a request is handled
 
 ```
@@ -258,7 +285,7 @@ Defaults are in `config/settings.toml`. Put personal changes in `config/local_se
 ## Layout so far
 
 ```
-main.py                       entry point (check, chat, voice, mic, audit)
+main.py                       entry point (check, chat, voice, background, mic, audit, memory)
 config/settings.py            typed settings, localhost-only check
 config/settings.toml          defaults
 config/permissions.py         the tool allowlist and risk levels
@@ -297,6 +324,17 @@ voice/text_to_speech.py       Piper
 voice/voice_loop.py           wake -> listen -> think -> speak, follow-ups, interrupts, spoken yes/no
 scripts/download_models.py    fetch the voice models
 scripts/mic_diagnose.py       record a short clip and analyse loudness, wake scores and Whisper
+scripts/wake_calibrate.py     say phrases; prints each one's peak wake score and what JARVIS would do
+ui/app.py                     the floating JARVIS: tray, wiring, auto-hide, Start with Windows
+ui/backend.py                 runs the assistant and voice loop on their own thread for the UI
+ui/bridge.py                  Qt signals from the assistant to the screen
+ui/approver.py                Yes/No questions on screen and by voice
+ui/avatar.py                  the animated orb (QPainter, CPU only)
+ui/bubble.py, ui/panel.py     the reply bubble and the compact panel
+ui/hud.py, ui/theme.py        shared colours, fonts, card shape and icons
+ui/single_instance.py         one copy at a time; show/quit messages over a local pipe
+ui/startup.py                 the Startup folder shortcut
+ui/autohide.py, ui/ui_state.py  when the orb hides; where it was left
 tests/                        unit tests + live tests (-m live); tests/web has the local test shop pages
 legacy_web/             the previous Chrome/PowerShell Jarvis (still the installed one)
 docs/                   assessment and plan

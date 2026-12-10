@@ -86,6 +86,8 @@ class JarvisApp(QObject):
         self.ask = ask
         self.on_quit = on_quit or (lambda: QApplication.instance().quit())
         self.state = "idle"
+        self._detail = ""
+        self.wake_on = settings.voice.wake_enabled
         self._heard = ""
         self._hovered = False
         self._placed = False
@@ -241,7 +243,7 @@ class JarvisApp(QObject):
     def _on_state(self, state: str, detail: str) -> None:
         if state not in STATES:
             return
-        self.state = state
+        self.state, self._detail = state, detail
         self.orb.set_state(state, detail)
         self.bubble.show_status(state, detail)
         self.panel.set_status(state, detail)
@@ -286,12 +288,19 @@ class JarvisApp(QObject):
     def _update_tooltip(self) -> None:
         if not hasattr(self, "tray"):
             return
-        text = self._mic_problem or status_text(self.state)
+        text = self._mic_problem or status_text(self.state, self._detail)
         self.tray.setToolTip(f"JARVIS: {text}"[:120])
 
     # ---------------------------------------------------------------- tray choices
 
+    def hello_text(self) -> str:
+        if self.wake_on:
+            return "Ready. Say \u201cJarvis\u201d."
+        key = self.settings.ui.summon_hotkey
+        return "Ready. Click the tray icon" + (f" or press {key.title()}" if key else "") + " to talk."
+
     def _set_wake(self, on: bool) -> None:
+        self.wake_on = on
         set_local("voice", "wake_enabled", on, self.local_file)
         self.backend.set_wake(on)
 
@@ -358,9 +367,10 @@ class JarvisApp(QObject):
             self.setup()
             self._server = single_instance.ShowServer()
             self._server.show_requested.connect(self.show_panel)
+            self._server.quit_requested.connect(self.quit)          # main.py background --quit, tests
             self.backend.start()
             self._show_orb()                               # a short hello, so you know it started
-            self.bubble.show_status("idle", "Ready. Say “Jarvis”.")
+            self.bubble.show_status("idle", self.hello_text())
             self._show_bubble()
             return app.exec()
         finally:

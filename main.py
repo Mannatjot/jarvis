@@ -370,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=["check", "chat", "voice", "background", "mic", "audit", "memory", "avatar-demo"], nargs="?", default="check")
     parser.add_argument("words", nargs="*", help="for memory: list | forget N | change N text | history [day]")
     parser.add_argument("--after-restart", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--quit", action="store_true", help="with background: stop the running JARVIS")
     parser.add_argument("--seconds", type=float, default=None, help="how long the mic check (10) or avatar demo runs")
     args = parser.parse_args(argv)
 
@@ -388,6 +389,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_memory(settings, args.words)
     if args.command == "avatar-demo":
         return cmd_avatar_demo(settings, args.seconds)
+    if args.command == "background" and args.quit:
+        from ui.single_instance import notify_running
+        if notify_running(message="quit"):
+            print("Asked JARVIS to quit.")
+            return 0
+        print("JARVIS isn't running.")
+        return 1
     if args.command == "background":
         from ui.app import JarvisApp
         try:

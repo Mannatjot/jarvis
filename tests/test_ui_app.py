@@ -56,26 +56,43 @@ def test_single_instance(app):
     single_instance.release(name)
 
 
-def test_show_request_reaches_the_running_copy(app):
-    server_name = f"jarvis-test-{uuid.uuid4().hex}"
-    server = single_instance.ShowServer(server_name)
-    shown = []
-    server.show_requested.connect(lambda: shown.append(1))
+def _send_from_another_process(app, server_name, message, got):
+    """The second copy is another process, as in real life (a Qt socket on a plain Python thread crashes)."""
     import subprocess
     import sys
     import time
     from pathlib import Path
-    # the second copy is another process, as in real life (a Qt socket on a plain Python thread crashes)
-    sender = subprocess.Popen([sys.executable, "-c", "import sys; from ui.single_instance import notify_running; "
-                               f"print(notify_running({server_name!r}))"], cwd=str(Path(__file__).resolve().parents[1]),
-                              stdout=subprocess.PIPE, text=True, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    sender = subprocess.Popen([sys.executable, "-c", "from ui.single_instance import notify_running; "
+                               f"print(notify_running({server_name!r}, message={message!r}))"],
+                              cwd=str(Path(__file__).resolve().parents[1]), stdout=subprocess.PIPE, text=True,
+                              env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
     end = time.monotonic() + 15
-    while (sender.poll() is None or not shown) and time.monotonic() < end:
+    while (sender.poll() is None or not got) and time.monotonic() < end:
         app.processEvents()
-    out = sender.communicate(timeout=5)[0].strip()
-    assert out == "True" and shown == [1]
+    return sender.communicate(timeout=5)[0].strip()
+
+
+def test_show_request_reaches_the_running_copy(app):
+    server_name = f"jarvis-test-{uuid.uuid4().hex}"
+    server = single_instance.ShowServer(server_name)
+    shown, quits = [], []
+    server.show_requested.connect(lambda: shown.append(1))
+    server.quit_requested.connect(lambda: quits.append(1))
+    assert _send_from_another_process(app, server_name, "show", shown) == "True"
+    assert shown == [1] and quits == []
     server.close()
     assert single_instance.notify_running(f"jarvis-none-{uuid.uuid4().hex}") is False
+
+
+def test_quit_request_reaches_the_running_copy(app):
+    server_name = f"jarvis-test-{uuid.uuid4().hex}"
+    server = single_instance.ShowServer(server_name)
+    shown, quits = [], []
+    server.show_requested.connect(lambda: shown.append(1))
+    server.quit_requested.connect(lambda: quits.append(1))
+    assert _send_from_another_process(app, server_name, "quit", quits) == "True"
+    assert quits == [1] and shown == []
+    server.close()
 
 
 def test_startup_link_round_trip(tmp_path):
@@ -167,6 +184,23 @@ def test_tooltip_shows_problem(app, tmp_path):
     app.processEvents()
     assert "No microphone" not in j.tray.toolTip()
 
+
+
+def test_tooltip_keeps_the_error_detail(app, tmp_path):
+    j, _ = make_app(tmp_path)
+    j.bridge.state.emit("error", "JARVIS hit a problem. Restart it from the tray.")
+    app.processEvents()
+    assert "Restart it from the tray" in j.tray.toolTip()
+    j.bridge.state.emit("listening", "")
+    app.processEvents()
+    assert "Restart" not in j.tray.toolTip()
+
+
+def test_hello_matches_the_wake_word_setting(app, tmp_path):
+    j, _ = make_app(tmp_path)
+    assert "Jarvis" in j.hello_text()
+    j.action("Wake word").trigger()                     # switched off in the tray
+    assert "tray" in j.hello_text() and "Say" not in j.hello_text()
 
 def test_wake_word_toggle_is_saved_and_applied(app, tmp_path):
     import tomllib

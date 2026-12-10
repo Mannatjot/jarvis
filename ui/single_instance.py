@@ -37,13 +37,13 @@ def release(name: str = MUTEX) -> None:
         win32api.CloseHandle(handle)
 
 
-def notify_running(server: str = SERVER, timeout_ms: int = 1500) -> bool:
-    """Ask the running JARVIS to show itself. False if none is listening."""
+def notify_running(server: str = SERVER, timeout_ms: int = 1500, message: str = "show") -> bool:
+    """Ask the running JARVIS to show itself (or, with message="quit", to quit). False if none is listening."""
     sock = QLocalSocket()
     sock.connectToServer(server)
     if not sock.waitForConnected(timeout_ms):
         return False
-    sock.write(b"show\n")
+    sock.write(message.encode("ascii") + b"\n")
     sock.flush()
     sock.waitForBytesWritten(timeout_ms)
     # Hanging up at once can drop the connection before the running JARVIS accepts it: wait for it to
@@ -56,6 +56,7 @@ def notify_running(server: str = SERVER, timeout_ms: int = 1500) -> bool:
 
 class ShowServer(QObject):
     show_requested = Signal()
+    quit_requested = Signal()
 
     def __init__(self, name: str = SERVER):
         super().__init__()
@@ -76,8 +77,13 @@ class ShowServer(QObject):
             self._read(sock)
 
     def _read(self, sock: QLocalSocket) -> None:
-        if sock.bytesAvailable() and b"show" in bytes(sock.readAll()):
-            sock.disconnectFromServer()                    # tells the sender it was heard
+        if not sock.bytesAvailable():
+            return
+        data = bytes(sock.readAll())
+        sock.disconnectFromServer()                        # tells the sender it was heard
+        if b"quit" in data:
+            self.quit_requested.emit()
+        elif b"show" in data:
             self.show_requested.emit()
 
     def close(self) -> None:

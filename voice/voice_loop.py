@@ -119,6 +119,8 @@ class VoiceAssistant:
 
     def set_wake(self, enabled: bool) -> None:
         """Switch the wake word on or off while running. Call on the loop."""
+        if enabled and not self.wake_enabled:
+            self.wake.reset()                       # its buffer still holds audio from before it was off
         self.wake_enabled = enabled
         self._poke.set()
 

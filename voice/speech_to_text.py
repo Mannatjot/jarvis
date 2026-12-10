@@ -47,7 +47,8 @@ class SpeechToText:
             from faster_whisper import WhisperModel
             t = time.perf_counter()
             self._model = WhisperModel(self.model_name, device="cpu", compute_type="int8",
-                                       cpu_threads=self.threads, download_root=str(self.download_root))
+                                       cpu_threads=self.threads, download_root=str(self.download_root),
+                                       local_files_only=True)   # offline: scripts/download_models.py fetched it
             log.info("whisper %s loaded in %.1fs", self.model_name, time.perf_counter() - t)
 
     def transcribe(self, audio: np.ndarray) -> Transcript:
