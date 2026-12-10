@@ -1,0 +1,119 @@
+[
+  {
+    "id": "jarvisMorning001",
+    "name": "JARVIS Morning Hello",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "days",
+                "triggerAtHour": 8
+              }
+            ]
+          }
+        },
+        "id": "0e27d178-f4c2-54f5-85ee-5fa0455a273b",
+        "name": "Every morning",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "47ddf319-49ea-5f79-aade-b312dfdc84e4",
+        "name": "Run now",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          200
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const d = new Date();\nconst day = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });\nreturn [{ json: { text: `Good morning. It's ${day}.` } }];"
+        },
+        "id": "e393955d-42b2-5a2d-9f47-cdc780ddba81",
+        "name": "Message",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: $json.text, source: 'n8n' }) }}",
+          "options": {}
+        },
+        "id": "89eb31ad-6e24-5c8d-832a-e715d7d500c8",
+        "name": "Tell JARVIS",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          440,
+          0
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Every morning": {
+        "main": [
+          [
+            {
+              "node": "Message",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Message": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Run now": {
+        "main": [
+          [
+            {
+              "node": "Message",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

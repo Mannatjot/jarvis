@@ -19,6 +19,8 @@ from core.ollama_client import OllamaClient
 from core.router import Router, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
+from integrations.inbox import InboxServer
+from integrations.n8n import N8nClient, build_n8n_tools, load_catalog, load_token
 from security.audit_logger import AuditLogger
 from security.permission_manager import Approver, PermissionManager
 from tools.applications import build_tools
@@ -60,6 +62,14 @@ class Orchestrator:
         self.registry.register_all(build_browser_tools(self.browser, max_chars=bs.max_read_chars,
                                                        allow_local=bs.allow_local_pages))
         self.registry.register_all(build_timer_tools(self.timers))
+        self.notify = notify
+        ns = settings.n8n
+        self.n8n_token = load_token(ns.token_path(settings.paths.root)) if ns.enabled else None
+        self.n8n: N8nClient | None = None
+        self.inbox: InboxServer | None = None
+        if ns.enabled:
+            self.n8n = N8nClient(ns.url, self.n8n_token, timeout=ns.timeout)
+            self.registry.register_all(build_n8n_tools(self.n8n, load_catalog()))
         self.llm = llm or OllamaClient(settings.ollama)
         self.router = Router(self.registry)
         self.agent = Agent(self.llm, self.registry, Conversation(settings.agent.history_turns),
@@ -69,6 +79,23 @@ class Orchestrator:
         self._task: asyncio.Task | None = None
         self._stopping = False
         self.stop_hooks: list = []          # e.g. stop speaking
+
+    async def start_services(self) -> None:
+        """Background services for the chat and voice modes: the inbox n8n sends notifications to."""
+        if self.n8n is None or not self.n8n_token or self.inbox is not None:
+            return
+        inbox = InboxServer(self.settings.n8n.inbox_port, self.n8n_token, self._on_notification)
+        try:
+            await inbox.start()
+        except OSError as e:
+            log.warning("n8n inbox not started (port %s busy?): %s", self.settings.n8n.inbox_port, e)
+            return
+        self.inbox = inbox
+
+    def _on_notification(self, text: str, source: str) -> None:
+        # shown or spoken only: a notification is never run as a command
+        self.audit.record("notification", source=source, text=text)
+        self.notify(text)
 
     async def handle(self, text: str) -> Reply:
         async with self._lock:
@@ -131,5 +158,10 @@ class Orchestrator:
             await self.browser.close()
         except Exception:
             log.debug("closing the browser failed", exc_info=True)
+        if self.inbox is not None:
+            await self.inbox.stop()
+            self.inbox = None
+        if self.n8n is not None:
+            await self.n8n.aclose()
         await self.helper.aclose()
         await self.llm.aclose()

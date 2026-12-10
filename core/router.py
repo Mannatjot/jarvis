@@ -272,6 +272,15 @@ def _clause(s: str, original: str) -> Plan | None:
             return None
         return _one("web_search", query=m[1], site=m[2] or "google")
 
+    # n8n workflows
+    if re.fullmatch(r"(?:list|show)(?: me)?(?: the| my| all)? (?:n8n )?(?:workflows|automations)|what (?:n8n )?"
+                    r"(?:workflows|automations) (?:do you have|can you run|are there)", s):
+        return _one("list_workflows")
+    if re.fullmatch(r"(?:is n8n (?:working|running|up|ok)|test n8n|ping n8n|check n8n)", s):
+        return _one("run_workflow", name="ping")
+    if (m := re.fullmatch(r"(?:run|start|trigger) (?:the |my )?(?:n8n )?([a-z][a-z ]{1,30}?) (?:workflow|automation)", s)):
+        return _one("run_workflow", name=m[1])
+
     # screen, windows, keyboard
     if re.fullmatch(r"((take|grab|capture|get)( me)? (a |the )?(screen ?shot|screen capture)|screen ?shot)", s):
         return _one("screenshot")

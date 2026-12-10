@@ -1,0 +1,89 @@
+[
+  {
+    "id": "jarvisTextStats1",
+    "name": "JARVIS Text Stats",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-text-stats",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
+        "name": "Webhook",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "f6dd98ef-5d50-53d9-80e5-c8d9abdf7e0e",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const text = String(($input.first().json.body || {}).text || '');\nconst words = text.match(/[\\p{L}\\p{N}']+/gu) || [];\nconst sentences = text.split(/[.!?]+/).filter(s => s.trim()).length;\nconst stop = new Set(['the','and','that','this','with','from','have','for','are','was','were','you','your','but','not','they','their','them','there','then','than','what','when','which','will','would','could','should','about','into','also','just','been','its','it\\'s']);\nconst counts = {};\nfor (const w of words) { const k = w.toLowerCase(); if (k.length > 3 && !stop.has(k)) counts[k] = (counts[k] || 0) + 1; }\nconst top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);\nconst minutes = Math.max(1, Math.round(words.length / 200));\nconst say = `That text has ${words.length} word${words.length === 1 ? '' : 's'} in ${sentences} sentence${sentences === 1 ? '' : 's'}, about ${minutes} minute${minutes === 1 ? '' : 's'} to read.` + (top.length ? ` Most used words: ${top.slice(0, 3).join(', ')}.` : '');\nreturn [{ json: { ok: true, words: words.length, characters: text.length, sentences, top_words: top, say } }];"
+        },
+        "id": "fe21c35d-3753-5585-a9a6-4b7610c00680",
+        "name": "Count",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
+        "name": "Respond",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          440,
+          0
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Count",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Count": {
+        "main": [
+          [
+            {
+              "node": "Respond",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

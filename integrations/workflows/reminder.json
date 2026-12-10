@@ -1,0 +1,176 @@
+[
+  {
+    "id": "jarvisReminder01",
+    "name": "JARVIS Reminder",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-reminder",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
+        "name": "Webhook",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "e7792852-629c-5ecd-b299-bac1485d2889",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const b = $input.first().json.body || {};\nconst message = String(b.message || '').trim().slice(0, 300);\nconst seconds = Math.round(Number(b.seconds));\nif (!message || !Number.isFinite(seconds) || seconds < 1 || seconds > 86400) {\n  return [{ json: { ok: false, say: 'The reminder needs a message and a time between 1 second and 24 hours.' } }];\n}\nconst when = seconds < 120 ? `${seconds} seconds` : `${Math.round(seconds / 60)} minutes`;\nreturn [{ json: { ok: true, message, seconds, say: `OK, n8n will remind you in ${when}.` } }];"
+        },
+        "id": "bc96a8e2-0d52-51c4-b458-96e74b027071",
+        "name": "Check",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          220,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "respondWith": "firstIncomingItem",
+          "options": {}
+        },
+        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
+        "name": "Respond",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          440,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "return $input.all().filter(i => i.json.ok);   // a bad request stops here"
+        },
+        "id": "ecad4568-9461-5790-8a28-434d7736d216",
+        "name": "Only if OK",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          660,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "amount": "={{ $json.seconds }}",
+          "unit": "seconds"
+        },
+        "id": "4a581c0e-7d90-55b9-95b2-e254e19a240e",
+        "name": "Wait",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          880,
+          0
+        ],
+        "webhookId": "c64d1223-7c48-551b-bf53-de1077e236f8"
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "__JARVIS_INBOX__/notify",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ text: 'Reminder: ' + $json.message, source: 'n8n' }) }}",
+          "options": {}
+        },
+        "id": "89eb31ad-6e24-5c8d-832a-e715d7d500c8",
+        "name": "Tell JARVIS",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          1100,
+          0
+        ],
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Check",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check": {
+        "main": [
+          [
+            {
+              "node": "Respond",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Respond": {
+        "main": [
+          [
+            {
+              "node": "Only if OK",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Only if OK": {
+        "main": [
+          [
+            {
+              "node": "Wait",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Wait": {
+        "main": [
+          [
+            {
+              "node": "Tell JARVIS",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

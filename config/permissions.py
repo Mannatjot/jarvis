@@ -71,6 +71,11 @@ TOOL_POLICY: dict[str, Policy] = {
     "browser_tabs":     Policy(Risk.SAFE, llm=True),
     "browser_download": Policy(Risk.MANUAL, llm=True),  # always a click on the dialog
 
+    # n8n (integrations/n8n.py): only workflows in integrations/workflows/catalog.toml; each one's own
+    # risk there (confirm/manual) is applied by the precheck
+    "list_workflows":   Policy(Risk.SAFE, llm=True),
+    "run_workflow":     Policy(Risk.SAFE, llm=True),
+
     # your own direct commands only: they act on whatever window is in front
     "window_control": Policy(Risk.SAFE, llm=False),     # minimise / maximise / restore
     "close_window":   Policy(Risk.SAFE, llm=False),     # can lose unsaved work in that window

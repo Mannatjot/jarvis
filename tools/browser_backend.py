@@ -268,6 +268,17 @@ class BrowserBackend:
             return await self._info(page), [SearchResult(clean(r["title"]), real_url(r["url"]), clean(r["snippet"]))
                                             for r in rows if r["url"]]
 
+    async def wiki_hits(self, limit: int = 5) -> list[SearchResult]:
+        """The results on a Wikipedia search page that is open now."""
+        async with self._lock:
+            page = await self._ensure()
+            rows = await page.eval_on_selector_all(".mw-search-result", """(els, n) => els.slice(0, n).map(e => ({
+                title: ((e.querySelector('.mw-search-result-heading a') || {}).textContent || ''),
+                url: (e.querySelector('.mw-search-result-heading a') || {}).href || '',
+                snippet: ((e.querySelector('.searchresult') || {}).textContent || '').slice(0, 300)}))""", limit)
+            return [SearchResult(re.sub(r"\s+", " ", r["title"]).strip(), r["url"], re.sub(r"\s+", " ", r["snippet"]).strip())
+                    for r in rows if r["url"]]
+
     async def read(self, max_chars: int) -> PageText:
         async with self._lock:
             page = await self._ensure()

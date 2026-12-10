@@ -1,0 +1,66 @@
+[
+  {
+    "id": "jarvisPing000001",
+    "name": "JARVIS Ping",
+    "active": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "jarvis-ping",
+          "authentication": "headerAuth",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "id": "670274e2-8dc2-5cf6-a16d-fc8d748df9db",
+        "name": "Webhook",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2,
+        "position": [
+          0,
+          0
+        ],
+        "webhookId": "dace7256-9106-58b4-a98a-962d54a2ecc4",
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "jarvisToken00001",
+            "name": "JARVIS token"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "options": {},
+          "responseBody": "={{ JSON.stringify({ ok: true, say: 'n8n is working.', time: $now.toISO() }) }}"
+        },
+        "id": "632be6d3-e819-5ac8-b4a8-6c1ce33bba0f",
+        "name": "Respond",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.1,
+        "position": [
+          220,
+          0
+        ]
+      }
+    ],
+    "connections": {
+      "Webhook": {
+        "main": [
+          [
+            {
+              "node": "Respond",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1"
+    },
+    "pinData": {},
+    "tags": []
+  }
+]

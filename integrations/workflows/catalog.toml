@@ -1,0 +1,36 @@
+# The n8n workflows JARVIS knows about. Only workflows listed here with a webhook path can be run.
+# risk: "safe" runs at once, "confirm" asks yes/no, "manual" needs a click on the approval dialog.
+# Every input listed is required and arrives in n8n as text in the webhook body.
+# scripts/setup_n8n.py loads each `file` into n8n and switches on the ones with a path.
+
+[[workflow]]
+name = "ping"
+title = "JARVIS Ping"
+description = "Checks that n8n is working."
+path = "jarvis-ping"
+risk = "safe"
+file = "ping.json"
+
+[[workflow]]
+name = "text_stats"
+title = "JARVIS Text Stats"
+description = "Counts the words and sentences in a text, its reading time and most used words."
+path = "jarvis-text-stats"
+risk = "safe"
+inputs = { text = "the text to analyse" }
+file = "text_stats.json"
+
+[[workflow]]
+name = "reminder"
+title = "JARVIS Reminder"
+description = "n8n reminds the user after a delay, in the background, by sending JARVIS a notification."
+path = "jarvis-reminder"
+risk = "safe"
+inputs = { message = "what to remind the user about", seconds = "how many seconds from now, 1 to 86400" }
+file = "reminder.json"
+
+[[workflow]]
+name = "morning_hello"
+title = "JARVIS Morning Hello"
+description = "Scheduled: says good morning and the date at 8:00. Off until you switch it on in n8n."
+file = "morning_hello.json"

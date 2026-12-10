@@ -13,8 +13,9 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
 | 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
 | 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
-| 7 | n8n workflows | Next |
-| 8–10 | memory, dashboard, hardening | |
+| 7 | n8n: run workflows over authenticated webhooks, notifications back to JARVIS, sample workflows | Done (2026-12-10) |
+| 8 | Memory | Next |
+| 9–10 | dashboard, hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -99,6 +100,34 @@ Try: `what's the weather in Delhi`, `who won the match last night`, `look up the
 
 Settings are under `[browser]`: which browser, `show_window`, the profile and downloads folders.
 
+Bing gives poor results to automated searches at times (answers to a different question). When a key word of your question is in none of the results, JARVIS ignores them and looks on Wikipedia instead, which allows automated reading but has no live figures. If neither matches, it says it couldn't find a reliable answer. It never tries to get around a site's bot checks.
+
+## n8n
+
+n8n (in Docker, on 127.0.0.1:5678) runs background, scheduled and multi-step jobs. Python stays in charge; simple PC actions never go through n8n.
+
+```
+JARVIS -> n8n   POST /webhook/<path>, header X-Jarvis-Token    every JARVIS webhook checks the token
+n8n -> JARVIS   POST http://host.docker.internal:8766/notify   the inbox (127.0.0.1 only), same token
+```
+
+One-time setup (again after changing a workflow file; it updates, never duplicates):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\setup_n8n.py
+```
+
+It creates the token in `data\secrets\n8n_token` (git-ignored; `JARVIS_N8N_TOKEN` overrides it), saves it in n8n as the encrypted "JARVIS token" credential, imports the workflows from `integrations/workflows` with this PC's time zone, switches on the webhook ones, and pings n8n.
+
+| Workflow | What | Try |
+|---|---|---|
+| JARVIS Ping | checks n8n answers | `is n8n working` |
+| JARVIS Text Stats | words, sentences, reading time, most used words | `use n8n to count the words in: ...` |
+| JARVIS Reminder | waits in n8n, then sends JARVIS a notification | `have n8n remind me in 2 minutes to stretch` |
+| JARVIS Morning Hello | scheduled, 8:00: good morning and the date. Imported switched off | turn it on in n8n |
+
+Only workflows listed in `integrations/workflows/catalog.toml` can be run, each with its own inputs and risk level (`safe`, `confirm` = yes/no, `manual` = approval dialog). Notifications from n8n are shown or spoken, never run as commands. `main.py check` also checks n8n.
+
 ## How a request is handled
 
 ```
@@ -155,6 +184,10 @@ tools/desktop.py              desktop tools and their live safety checks
 tools/desktop_backend.py      UI Automation (pywinauto) and mouse (PyAutoGUI) on one worker thread
 tools/browser.py              browser tools and their live safety checks
 tools/browser_backend.py      Playwright driving Brave/Chrome with JARVIS's own profile
+integrations/n8n.py           n8n client, workflow catalogue, run_workflow/list_workflows, token
+integrations/inbox.py         the 127.0.0.1 server n8n sends notifications to
+integrations/workflows/       sample n8n workflows and catalog.toml
+scripts/setup_n8n.py          load the token and workflows into n8n
 core/emergency_stop.py        the global stop hotkey
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
 voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
@@ -175,4 +208,5 @@ docs/                   assessment and plan
 
 - 11434: Ollama
 - 8765: the old Jarvis PC helper, which refuses non-loopback requests
+- 8766: JARVIS's inbox for n8n notifications (while `chat` or `voice` runs)
 - 5678: n8n in Docker (`-p 127.0.0.1:5678:5678`, volume `n8n_data`, restart unless-stopped)

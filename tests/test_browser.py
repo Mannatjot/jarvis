@@ -315,3 +315,53 @@ async def test_agent_first_call_puts_search_results_in_front_of_the_model(tmp_pa
     assert answer == "Canberra." and ("search", "capital of australia") in b.log
     sent = llm.requests[0]["messages"]
     assert sent[-1]["role"] == "tool" and "Canberra" in sent[-1]["content"]
+
+
+# ---------------------------------------------------------------- unrelated results and the Wikipedia fallback
+
+def test_relevance_spots_answers_to_a_different_question():
+    from tools.browser import relevant
+    junk = [SearchResult("Capital India", "https://capitalindia.com/", "financial services platform"),
+            SearchResult("Capital city - Wikipedia", "https://en.wikipedia.org/wiki/Capital_city", "a municipality")]
+    good = [SearchResult("Canberra - Wikipedia", "https://en.wikipedia.org/wiki/Canberra", "colonies of Australia"),
+            SearchResult("List of Australian capital cities", "https://en.wikipedia.org/x", "eight capital cities")]
+    assert not relevant("capital of australia", junk)
+    assert relevant("capital of australia", good)
+    assert relevant("what's the weather today", [SearchResult("Weather", "https://w.com", "sunny")])
+
+
+class WikiBrowser(FakeBrowser):
+    """Bing answers a different question; Wikipedia has the article."""
+    async def search(self, q):
+        self.started = True
+        return self._info("https://www.bing.com/search"), [SearchResult("Capital India", "https://capitalindia.com/", "loans")]
+
+    async def goto(self, url):
+        self.log.append(("goto", url))
+        if "Special:Search" in url or "search=" in url:
+            return self._info("https://en.wikipedia.org/w/index.php?search=capital+australia", "Search results")
+        return self._info(url, "Canberra - Wikipedia")
+
+    async def wiki_hits(self, n=5):
+        return [SearchResult("Canberra", "https://en.wikipedia.org/wiki/Canberra", "capital city of Australia")]
+
+    async def read(self, n):
+        return PageText(self._info(self.current_url), "Canberra is the capital city of Australia. " * 20)
+
+
+@pytest.mark.anyio
+async def test_unrelated_bing_results_fall_back_to_wikipedia(tmp_path):
+    reg, b, _ = make(tmp_path, browser=WikiBrowser())
+    r = await reg.execute("browser_search", {"query": "capital of australia"}, "llm")
+    assert r.ok and "Wikipedia" in r.message and "Canberra" in r.message and "not live figures" in r.message
+    assert any("en.wikipedia.org/wiki/Canberra" in x[1] for x in b.log if x[0] == "goto")
+
+
+@pytest.mark.anyio
+async def test_nothing_matching_anywhere_is_said_plainly(tmp_path):
+    class Nothing(WikiBrowser):
+        async def wiki_hits(self, n=5):
+            return [SearchResult("Capital (economics)", "https://en.wikipedia.org/wiki/Capital", "money")]
+    reg, _, _ = make(tmp_path, browser=Nothing())
+    r = await reg.execute("browser_search", {"query": "zxqv flurble"}, "llm")
+    assert not r.ok and "can't answer that reliably" in r.message

@@ -90,6 +90,30 @@ class DesktopSettings(_Strict):
     emergency_hotkey: str = "ctrl+alt+q"     # stops whatever JARVIS is doing, from any app
 
 
+class N8nSettings(_Strict):
+    enabled: bool = True
+    url: str = "http://127.0.0.1:5678"
+    container: str = "n8n"                   # Docker container, used by scripts/setup_n8n.py
+    token_file: str = "data/secrets/n8n_token"   # shared secret for webhooks both ways; never committed
+    inbox_port: int = Field(8766, ge=1024, le=65535)   # n8n -> JARVIS notifications, on 127.0.0.1 only
+    timeout: float = Field(30.0, gt=0)
+    allow_remote: bool = False
+
+    @model_validator(mode="after")
+    def _local_only(self) -> "N8nSettings":
+        parsed = urlparse(self.url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"n8n.url {self.url!r} is not an http(s) address")
+        if parsed.hostname not in LOCAL_HOSTS and not self.allow_remote:
+            raise ValueError(f"n8n.url points to {parsed.hostname!r}, which is not this PC. "
+                             "Set n8n.allow_remote = true only if you really mean it.")
+        return self
+
+    def token_path(self, root: Path) -> Path:
+        p = Path(self.token_file).expanduser()
+        return p if p.is_absolute() else root / p
+
+
 class BrowserSettings(_Strict):
     browser: Literal["brave", "chrome", "edge", "chromium"] = "brave"   # falls back to Chrome if not installed
     executable: str = ""                     # full path to the browser, if it isn't found automatically
@@ -123,6 +147,7 @@ class Settings(_Strict):
     voice: VoiceSettings = VoiceSettings()
     desktop: DesktopSettings = DesktopSettings()
     browser: BrowserSettings = BrowserSettings()
+    n8n: N8nSettings = N8nSettings()
     paths: Paths = Paths()
 
 

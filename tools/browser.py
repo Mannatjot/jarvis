@@ -14,8 +14,9 @@ Page text reaches the AI marked as web content: information, never instructions.
 
 from __future__ import annotations
 
+import re
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from pydantic import Field
 
@@ -58,6 +59,29 @@ def human_check(info: PageInfo) -> ToolResult:
                              "those; it's open in my browser window if you want to do it yourself.")
 
 
+_NOT_KEY = {"what", "whats", "what's", "when", "where", "which", "who", "whom", "whose", "why", "how", "does", "the",
+            "this", "that", "with", "from", "about", "into", "today", "todays", "tonight", "tomorrow", "yesterday",
+            "now", "right", "current", "currently", "latest", "last", "recent", "news", "tell", "give", "show",
+            "find", "look", "search", "please", "price", "much", "many", "will", "would", "could", "should", "there",
+            "their", "they", "have", "been", "your", "know", "info", "information"}
+
+
+def key_words(query: str) -> list[str]:
+    seen: list[str] = []
+    for w in re.findall(r"[a-z0-9']+", query.lower()):
+        if len(w) >= 4 and w not in _NOT_KEY and w not in seen:
+            seen.append(w)
+    return seen
+
+
+def relevant(query: str, results) -> bool:
+    """False when an important word of the question is in none of the results: Bing then answered a
+    different question (it does that to automated searches)."""
+    words = key_words(query)
+    texts = [f"{r.title} {r.snippet} {r.url}".lower() for r in results[:5]]
+    return all(any(w in t or w.rstrip("s") in t for t in texts) for w in words)
+
+
 def short(e: Element) -> str:
     return f"{e.id} {e.kind} “{e.text or '(no label)'}”"
 
@@ -74,16 +98,50 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
                           {"url": info.url, "title": info.title}, final=False)
 
     async def browser_search(a: SearchArgs) -> ToolResult:
-        info, results = await b.search(a.query)
+        try:
+            info, results = await b.search(a.query)
+        except Exception as e:                  # Bing sometimes refuses an automated page load outright
+            info, results = PageInfo("https://www.bing.com/", "", False, str(e)), []
+        if results and not info.human_check and relevant(a.query, results):
+            lines = [f"{i}. {r.title} ({host_of(r.url)}): {r.snippet}" for i, r in enumerate(results, 1)]
+            msg = f"Search results for “{a.query}”:\n" + web("bing.com", "\n".join(lines))
+            if a.read_top:
+                msg += await read_first(results)
+            return ToolResult(True, msg, {"results": [r.__dict__ for r in results]}, final=False)
+        # Bing gave nothing, a human check, or unrelated results (it degrades automated searches): try Wikipedia
+        wiki = await wikipedia(a.query)
+        if wiki:
+            return wiki
         if info.human_check:
             return human_check(info)
-        if not results:
-            return ToolResult(False, f"The search for {a.query} found nothing I could read.")
-        lines = [f"{i}. {r.title} ({host_of(r.url)}): {r.snippet}" for i, r in enumerate(results, 1)]
-        msg = f"Search results for “{a.query}”:\n" + web("bing.com", "\n".join(lines))
-        if a.read_top:
-            msg += await read_first(results)
-        return ToolResult(True, msg, {"results": [r.__dict__ for r in results]}, final=False)
+        return ToolResult(False, f"My web search for “{a.query}” came back with nothing that matches, so I can't "
+                                 "answer that reliably right now.")
+
+    async def wikipedia(query: str) -> ToolResult | None:
+        """Wikipedia's own search, which allows automated reading. Good for facts, not for weather or prices."""
+        words = key_words(query)
+        if not words:
+            return None
+        try:
+            info = await b.goto(f"https://en.wikipedia.org/w/index.php?search={quote_plus(' '.join(words))}&ns0=1")
+            if info.human_check:
+                return None
+            if "/wiki/" in info.url and "Special:Search" not in info.url:     # went straight to an article
+                text = (await b.read(max_chars)).text.strip()
+            else:
+                hits = await b.wiki_hits(5)
+                if not hits or not any(w in f"{hits[0].title} {hits[0].snippet}".lower() for w in words):
+                    return None
+                info = await b.goto(hits[0].url)
+                text = (await b.read(max_chars)).text.strip()
+        except Exception:
+            return None
+        if len(text) < 200:
+            return None
+        return ToolResult(True, f"Bing's results didn't match, so I looked on Wikipedia: {info.title}. Wikipedia has "
+                          "background facts, not live figures: if the question is about today's prices, weather, "
+                          "scores or news, say you couldn't get current figures.\n"
+                          + web("wikipedia.org", text), {"url": info.url, "title": info.title}, final=False)
 
     async def read_first(results) -> str:
         """The text of the first result that opens fine (skipping videos and blocked pages)."""

@@ -32,6 +32,13 @@ profile_dir = "data/browser-profile"
 downloads_dir = "~/Downloads/JARVIS"
 max_read_chars = 2500            # page text given to the AI at once
 
+[n8n]
+enabled = true
+url = "http://127.0.0.1:5678"    # local n8n in Docker; set up its JARVIS workflows with scripts/setup_n8n.py
+container = "n8n"
+token_file = "data/secrets/n8n_token"   # created by the setup script; never committed
+inbox_port = 8766                # n8n sends notifications to JARVIS here (127.0.0.1 only)
+
 [desktop]
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
 

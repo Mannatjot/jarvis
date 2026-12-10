@@ -63,7 +63,27 @@ async def cmd_check(settings: Settings) -> int:
             size, vram = m.get("size") or 0, m.get("size_vram") or 0
             if size:
                 print(f"{m.get('name')}: {size / 2**30:.1f} GB in memory, {100 * vram / size:.0f}% on the GPU")
+    if settings.n8n.enabled:
+        await check_n8n(settings)
     return 0
+
+
+async def check_n8n(settings: Settings) -> None:
+    from integrations.n8n import N8nClient, N8nError, load_catalog, load_token
+    token = load_token(settings.n8n.token_path(settings.paths.root))
+    client = N8nClient(settings.n8n.url, token)
+    try:
+        if not await client.healthy():
+            print(f"n8n: not reachable at {settings.n8n.url} (start Docker Desktop and the n8n container).")
+        elif not token:
+            print("n8n: running, but not set up for JARVIS. Run scripts/setup_n8n.py once.")
+        else:
+            try:
+                print("n8n:", (await client.run(load_catalog()["ping"], {})).get("say", "answered."))
+            except N8nError as e:
+                print("n8n:", e)
+    finally:
+        await client.aclose()
 
 
 def start_emergency_stop(settings: Settings, jarvis: Orchestrator):
@@ -98,6 +118,7 @@ async def cmd_chat(settings: Settings) -> int:
     print(f"{name} (local, {settings.ollama.model}). Type a command or question; 'exit' quits, "
           "Ctrl+C stops the current request.")
     stopper = start_emergency_stop(settings, jarvis)
+    await jarvis.start_services()
     print()
     try:
         while True:
@@ -186,6 +207,7 @@ async def cmd_voice(settings: Settings) -> int:
             approver.assistant = holder["assistant"] = assistant
             jarvis.stop_hooks.append(assistant.speaker.stop)
             stopper = start_emergency_stop(settings, jarvis)
+            await jarvis.start_services()
             print("Ready. Say \"Hey Jarvis\", then your command. Press Ctrl+C to quit.\n")
             await assistant.run()
     except Exception as e:
