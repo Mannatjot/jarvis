@@ -250,6 +250,16 @@ Settings are under `[ui]` (`hide_after`, `summon_hotkey`, `speak_typed_replies`,
 
 Cost while idle (orb hidden, quiet room): about 2 % of one CPU core and about 700 MB of memory (with the old openWakeWord engine it was 4.5 %, measured over 10 minutes). With the wake word off the microphone is closed. Drawing the orb costs 2–5 % of one core while it is on screen, on the CPU (no GPU).
 
+### Game mode
+
+Qwen needs about 4 GB of the RTX 4050's 6 GB of graphics memory. During a game that memory belongs to the game: in a GTA session Qwen took it, the game stuttered and Qwen took 47 s to answer. So while a full-screen app without a title bar is in front (a game, a full-screen video; checked every 2 seconds):
+
+- Qwen is taken off the GPU at once, and saying "Jarvis" no longer pre-loads it.
+- Quick commands stay instant and use no GPU: volume, music, opening and closing apps, timers.
+- Anything that needs Qwen asks first: "That needs the AI model, which will slow your game for a few seconds. Go ahead?" Yes runs it and frees the GPU again afterwards; No does nothing.
+
+JARVIS also always runs at below-normal CPU priority, so a game wins when both want the CPU. If the game's sound comes through speakers, JARVIS hears its dialogue and checks each line for "Jarvis" (about 1 CPU-second each); a headset avoids that.
+
 ## How a request is handled
 
 ```
@@ -318,6 +328,7 @@ tools/memory_tools.py         remember, recall, forget, places, custom commands
 scripts/setup_searxng.py      start SearXNG in Docker on 127.0.0.1:8888
 integrations/searxng/         SearXNG settings template
 core/emergency_stop.py        the global stop hotkey
+core/game_mode.py             notices full-screen apps (game mode) and lowers JARVIS's CPU priority
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
 voice/wake_word.py            "Hey Jarvis" model (wake_engine = "openwakeword") and the voice activity detector
 voice/wake_whisper.py         wakes on sentences starting with "Jarvis", checked by Whisper (the default)
