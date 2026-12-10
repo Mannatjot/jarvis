@@ -367,8 +367,9 @@ def cmd_memory(settings: Settings, words: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="JARVIS local assistant")
-    parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit", "memory", "avatar-demo"], nargs="?", default="check")
+    parser.add_argument("command", choices=["check", "chat", "voice", "background", "mic", "audit", "memory", "avatar-demo"], nargs="?", default="check")
     parser.add_argument("words", nargs="*", help="for memory: list | forget N | change N text | history [day]")
+    parser.add_argument("--after-restart", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--seconds", type=float, default=None, help="how long the mic check (10) or avatar demo runs")
     args = parser.parse_args(argv)
 
@@ -377,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     except SettingsError as e:
         print(f"Your settings have a problem: {e}")
         return 2
-    log_file = setup_logging(settings.paths.logs, console=True)
+    # pythonw (the Startup shortcut) has no console to write to
+    log_file = setup_logging(settings.paths.logs, console=args.command != "background" and sys.stderr is not None)
     log.info("starting: %s", args.command)
 
     if args.command == "audit":
@@ -386,6 +388,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_memory(settings, args.words)
     if args.command == "avatar-demo":
         return cmd_avatar_demo(settings, args.seconds)
+    if args.command == "background":
+        from ui.app import JarvisApp
+        try:
+            return JarvisApp(settings).run(after_restart=args.after_restart)
+        except Exception:
+            log.exception("the floating JARVIS stopped")
+            return 1
     if args.command == "mic":
         return asyncio.run(cmd_mic(settings, int(args.seconds or 10)))
     run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice}[args.command]
