@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 
 log = logging.getLogger(__name__)
+# faster-whisper logs a line per call; the wake check runs on every sentence said near the mic
+logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
 # Whisper invents these from silence or noise.
 _HALLUCINATIONS = {
@@ -36,8 +38,10 @@ class Transcript:
 
 class SpeechToText:
     def __init__(self, model: str, download_root: Path, *, language: str = "en", threads: int = 4,
-                 beam_size: int = 1):
+                 beam_size: int = 1, quiet: bool = False):
+        """quiet: never log what was heard (the wake check hears everything said near the microphone)."""
         self.model_name, self.download_root = model, download_root
+        self.quiet = quiet
         self.language = language or None
         self.threads, self.beam_size = threads, beam_size
         self._model = None
@@ -67,6 +71,7 @@ class SpeechToText:
         confident = (clean.lower().strip(" .!?,") not in _HALLUCINATIONS
                      and not (no_speech > 0.6 and logprob < -0.8) and logprob > -1.2)
         result = Transcript(clean, confident, no_speech, logprob, time.perf_counter() - t)
-        log.info("heard %r (confident=%s, no_speech=%.2f, logprob=%.2f, %.2fs)",
-                 clean, confident, no_speech, logprob, result.seconds)
+        if not self.quiet:
+            log.info("heard %r (confident=%s, no_speech=%.2f, logprob=%.2f, %.2fs)",
+                     clean, confident, no_speech, logprob, result.seconds)
         return result

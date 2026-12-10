@@ -1,11 +1,14 @@
-"""Wake word calibration: for 60 seconds, prints the highest wake score of everything you say, and what
-JARVIS would do with it under the current settings.
+"""Wake word check: for 60 seconds, shows for everything you say whether it would wake JARVIS, with both
+wake engines side by side.
 
     .venv\\Scripts\\python.exe scripts\\wake_calibrate.py [seconds]
 
 Say "Jarvis.", "Jarvis, open notepad", "Hey Jarvis" a few times each, and some normal sentences that are
-NOT for JARVIS. Then send the summary at the end to Claude (or tune wake_threshold / wake_confirm in
-config/local_settings.toml yourself). Close the floating JARVIS first: both would use the microphone.
+NOT for JARVIS. Then send the summary at the end to Claude. Quit the floating JARVIS first (tray > Quit):
+both would use the microphone.
+
+  whisper        (the default, wake_engine = "whisper"): wakes when Whisper hears a sentence START with "Jarvis"
+  openwakeword   the hey_jarvis model's peak score (wakes at wake_threshold; Whisper double-checks from wake_confirm)
 """
 
 import sys
@@ -18,19 +21,20 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from config.settings import load_settings  # noqa: E402
 from voice.voice_loop import _JARVIS  # noqa: E402
+from voice.wake_whisper import starts_with_jarvis  # noqa: E402
 
-RATE, CHUNK = 16000, 1280            # 80 ms, what the wake model takes
+RATE, CHUNK = 16000, 1280            # 80 ms, what the wake models take
 SPEECH = 0.5                         # Silero probability that counts as talking
 QUIET_CHUNKS = 8                     # 0.64 s of quiet ends a phrase
+PRE_ROLL = 4
 
 
-def verdict(peak: float, cfg, stt, audio: np.ndarray) -> tuple[str, str]:
+def oww_verdict(peak: float, cfg, stt, audio: np.ndarray) -> str:
     if peak >= cfg.wake_threshold:
-        return "WAKES", ""
+        return "wakes"
     if cfg.wake_confirm and peak >= cfg.wake_confirm:
-        text = stt.transcribe(audio).text
-        return ("WAKES (Whisper heard Jarvis)" if _JARVIS.search(text.lower()) else "ignored (Whisper)"), text
-    return "ignored", ""
+        return "wakes (Whisper)" if _JARVIS.search(stt.transcribe(audio).text.lower()) else "ignored (Whisper)"
+    return "ignored"
 
 
 def main() -> None:
@@ -44,16 +48,21 @@ def main() -> None:
     print("Loading the models...", flush=True)
     wake = WakeWord(models / "openwakeword", vs.wake_model)
     vad = VoiceActivity(models / "openwakeword")
+    gate = SpeechToText(vs.wake_whisper_model, models / "whisper", language=vs.whisper_language,
+                        threads=vs.wake_whisper_threads, beam_size=1, quiet=True)
     stt = SpeechToText(vs.whisper_model, models / "whisper", language=vs.whisper_language,
                        threads=vs.whisper_threads, beam_size=vs.whisper_beam_size)
+    gate.load()
     stt.load()
-    print(f"Settings now: wake_threshold={vs.wake_threshold}, wake_confirm={vs.wake_confirm}, "
+    window = int(vs.wake_window / 0.08) + PRE_ROLL
+    print(f"Settings now: wake_engine={vs.wake_engine}, wake_window={vs.wake_window} s, "
           f"microphone={vs.input_device or 'Windows default'}")
     print(f'\nListening for {seconds:.0f} s. Say "Jarvis.", "Jarvis, open notepad", "Hey Jarvis", '
           "and some normal sentences.\n", flush=True)
 
-    rows: list[tuple[float, str, str]] = []
+    rows: list[tuple[str, float, str, str, float]] = []
     phrase: list[np.ndarray] = []
+    pre: list[np.ndarray] = []
     peak, quiet = 0.0, 0
     end = time.monotonic() + seconds
     with sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=CHUNK, device=vs.input_device) as mic:
@@ -61,17 +70,24 @@ def main() -> None:
             chunk = mic.read(CHUNK)[0][:, 0].copy()
             score = wake.score(chunk)
             talking = vad.prob(chunk) >= SPEECH
+            if talking and not phrase:
+                phrase = pre[-PRE_ROLL:]
             if talking or phrase:
                 phrase.append(chunk)
                 peak = max(peak, score)
                 quiet = 0 if talking else quiet + 1
+            else:
+                pre = (pre + [chunk])[-PRE_ROLL:]
             if phrase and quiet >= QUIET_CHUNKS:
                 audio = np.concatenate(phrase)
-                what, heard = verdict(peak, vs, stt, audio)
-                said = heard or stt.transcribe(audio).text
-                rows.append((peak, what, said))
-                print(f"  peak {peak:4.2f}  {what:30s} '{said.strip()}'", flush=True)
-                phrase, peak, quiet = [], 0.0, 0
+                opening = gate.transcribe(np.concatenate(phrase[:window])).text.strip()
+                said = stt.transcribe(audio).text.strip()
+                ww = "WAKES" if starts_with_jarvis(opening) else "ignored"
+                level = float(np.sqrt(np.mean(audio.astype(np.float64) ** 2)))
+                rows.append((ww, peak, oww_verdict(peak, vs, stt, audio), said, level))
+                print(f"  whisper: {ww:7s} | openwakeword: {peak:4.2f} {rows[-1][2]:17s} | level {level:5.0f} | "
+                      f"'{said}'", flush=True)
+                phrase, pre, peak, quiet = [], [], 0.0, 0
                 wake.reset()
                 vad.reset()
             left = end - time.monotonic()
@@ -79,9 +95,9 @@ def main() -> None:
                 print(f"    ({int(left)} s left)", flush=True)
 
     print("\nSummary (copy this to Claude):")
-    print(f"  threshold={vs.wake_threshold} confirm={vs.wake_confirm}")
-    for peak, what, said in rows:
-        print(f"  {peak:4.2f} | {what} | {said.strip()[:60]}")
+    print(f"  engine={vs.wake_engine} window={vs.wake_window} threshold={vs.wake_threshold} confirm={vs.wake_confirm}")
+    for ww, peak, ow, said, level in rows:
+        print(f"  whisper {ww:7s} | oww {peak:4.2f} {ow:17s} | level {level:5.0f} | {said[:60]}")
     if not rows:
         print("  nothing was heard: check the microphone (Windows sound settings, or the tray's Microphone menu)")
 

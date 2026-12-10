@@ -38,7 +38,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py check   # Is Ollama up? Loads the model; shows speed and GPU share
 .\.venv\Scripts\python.exe main.py chat    # type commands/questions; JARVIS acts on the PC. Ctrl+C stops a request
 .\.venv\Scripts\python.exe main.py background   # the floating JARVIS (below); --quit stops it
-.\.venv\Scripts\python.exe main.py voice   # talk in this terminal instead: "Hey Jarvis, open Spotify". Ctrl+C quits
+.\.venv\Scripts\python.exe main.py voice   # talk in this terminal instead: "Jarvis, open Spotify". Ctrl+C quits
 .\.venv\Scripts\python.exe main.py mic     # 10-second microphone + wake word check
 .\.venv\Scripts\python.exe main.py audit   # the last 25 actions from the audit log
 ```
@@ -49,17 +49,19 @@ Everything runs on this PC, on the CPU, so the GPU stays free for Qwen.
 
 | Part | What | Speed here |
 |---|---|---|
-| Wake word | openWakeWord `hey_jarvis` | about 2–6 ms per 80 ms of audio |
-| End of speech | Silero VAD, 0.8 s of silence ends a sentence | about 1 ms per 80 ms |
+| Wake word | a sentence that starts with "Jarvis", recognised by faster-whisper `base` on one thread | about 1 s per check; only when someone speaks |
+| Listening for speech | Silero VAD | about 1 ms per 80 ms of audio |
+| End of speech | Silero VAD, 0.8 s of silence ends a sentence | |
 | Speech to text | faster-whisper `small`, int8 | 5 s of speech in about 1.3 s (`base`: 0.45 s) |
 | Text to speech | Piper `en_GB-alan-medium` | a sentence in about 0.1 s |
 
-Waiting for the wake word uses about 4.5 % of one CPU core (the wake word model takes about 5 ms per 80 ms of audio here) and 600–700 MB of memory.
+**How it wakes** (`wake_engine = "whisper"`, the default). A voice detector runs all the time. When someone speaks, Whisper checks the first 1.5 seconds of the sentence; if it starts with "Jarvis" (or "Hey/OK Jarvis"), JARVIS records the rest and does it. Other speech is ignored until the speaker pauses. This replaced the openWakeWord `hey_jarvis` model as the default because that model, trained on synthetic American voices, scored the user's real voice 0.00–0.15 while Whisper understood every phrase; `wake_engine = "openwakeword"` brings it back.
 
-- If "Hey Jarvis" scores between `wake_confirm` (0.3) and `wake_threshold` (0.5), Whisper checks the last 2 seconds and wakes only if it heard "Jarvis". This catches accents the wake word model is unsure about without waking on "Hey Travis".
-- `main.py mic` shows your scores live; `scripts\mic_diagnose.py` records a 20-second clip and analyses it offline.
-- Say "Hey Jarvis", wait for the beep, then speak. Starting a command with "Jarvis" again is fine: it is ignored. After an answer it keeps listening for 5 seconds, so a follow-up needs no wake word. "Thanks" or "never mind" ends it.
-- Saying "Hey Jarvis" while it talks stops it; while it is thinking, it cancels that request.
+Cost: in a quiet room about 2 % of one CPU core; each sentence anyone says near the microphone costs one check (about 1.1 CPU-seconds), so nonstop talking nearby (a call, a video) costs roughly 10–20 % of one core while it lasts. Nothing heard is stored or logged. 600–700 MB of memory.
+
+- Say "Jarvis, open Spotify" in one breath. A bare "Jarvis" gets an answer, and then it listens. After an answer it keeps listening for 5 seconds, so a follow-up needs no wake word. "Thanks" or "never mind" ends it.
+- Saying "Jarvis, ..." while it talks stops it; while it is thinking, it cancels that request. What you said after "Jarvis" becomes the next request.
+- `scripts\wake_calibrate.py` shows, for everything you say, whether each engine would wake; `scripts\mic_diagnose.py` records a 20-second clip and analyses it offline.
 - Yes/no questions (like power actions) can be answered by voice. Anything that needs MANUAL approval still needs a click on the dialog: voice cannot approve those.
 - Timers and reminders are spoken when they finish.
 - The old Chrome Jarvis also listens for "Jarvis". Close it while using this one, or both will answer.
@@ -246,7 +248,7 @@ Settings are under `[memory]`: `log_conversations = false` stops the conversatio
 
 Settings are under `[ui]` (`hide_after`, `summon_hotkey`, `speak_typed_replies`, `avatar_size`) and `[voice]` (`wake_enabled`, `input_device`). Tray choices are saved to `config/local_settings.toml`.
 
-Cost while idle (orb hidden, listening for the wake word), measured over 10 minutes: 4.5 % of one CPU core (0.3 % of the whole CPU) and about 700 MB of memory. Almost all of that is the wake word model; with the wake word off the microphone is closed. Drawing the orb costs 2–5 % of one core while it is on screen, on the CPU (no GPU).
+Cost while idle (orb hidden, quiet room): about 2 % of one CPU core and about 700 MB of memory (with the old openWakeWord engine it was 4.5 %, measured over 10 minutes). With the wake word off the microphone is closed. Drawing the orb costs 2–5 % of one core while it is on screen, on the CPU (no GPU).
 
 ## How a request is handled
 
@@ -317,7 +319,8 @@ scripts/setup_searxng.py      start SearXNG in Docker on 127.0.0.1:8888
 integrations/searxng/         SearXNG settings template
 core/emergency_stop.py        the global stop hotkey
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
-voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
+voice/wake_word.py            "Hey Jarvis" model (wake_engine = "openwakeword") and the voice activity detector
+voice/wake_whisper.py         wakes on sentences starting with "Jarvis", checked by Whisper (the default)
 voice/endpointing.py          when you start and stop talking
 voice/speech_to_text.py       faster-whisper, with a filter for invented words
 voice/text_to_speech.py       Piper

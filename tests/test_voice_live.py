@@ -158,3 +158,48 @@ async def test_whisper_double_check_of_borderline_wake(models, phrase, expected)
     recent = deque((audio[i:i + 1280] for i in range(0, len(audio) - 1279, 1280)), maxlen=25)
     a.cfg = S.voice.model_copy(update={"wake_threshold": 0.999})   # force the Whisper path
     assert await a._maybe_wake(recent) is expected
+
+# ---------------------------------------------------------------- the Whisper wake engine (the default)
+
+@pytest.fixture(scope="module")
+def gate():
+    g = SpeechToText(S.voice.wake_whisper_model, M / "whisper", language=S.voice.whisper_language,
+                     threads=S.voice.wake_whisper_threads, beam_size=1, quiet=True)
+    g.load()
+    return g
+
+
+async def converse_whisper(audio, models, gate, handle, timeout=30, follow_up=1.0):
+    from voice.wake_whisper import WhisperWake
+    tts, stt = models
+    cfg = S.voice.model_copy(update={"earcons": False, "follow_up": follow_up})
+    a = VoiceAssistant(cfg, AudioMic(audio), SilentSpeaker(), None,
+                       WhisperWake(VoiceActivity(M / "openwakeword"), gate, window=cfg.wake_window),
+                       VoiceActivity(M / "openwakeword"), stt, tts, handle)
+    await asyncio.wait_for(a.run(max_conversations=1), timeout)
+    return a
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phrase", ["Jarvis, open the calculator and set the volume to thirty.",
+                                    "Hey Jarvis, open the calculator and set the volume to thirty."])
+async def test_whisper_wake_one_breath_command(models, gate, phrase):
+    heard = []
+
+    async def handle(text):
+        heard.append(text)
+        return "Okay."
+    await converse_whisper(speech_16k(models[0], phrase), models, gate, handle)
+    assert len(heard) == 1
+    text = heard[0].lower()
+    assert "calculator" in text and ("30" in text or "thirty" in text) and "jarvis" not in text, heard
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phrase", ["Open the calculator and set the volume to thirty. What is the weather like.",
+                                    "Travis, how are you doing today?", "I was telling Jarvis about it yesterday."])
+async def test_whisper_wake_ignores_speech_for_someone_else(models, gate, phrase):
+    async def handle(text):
+        raise AssertionError(f"should not have woken up, heard {text!r}")
+    with pytest.raises(asyncio.TimeoutError):
+        await converse_whisper(speech_16k(models[0], phrase), models, gate, handle, timeout=8)

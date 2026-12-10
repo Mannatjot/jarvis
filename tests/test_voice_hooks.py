@@ -194,3 +194,84 @@ def test_whisper_loads_offline(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "faster_whisper", fake)
     SpeechToText("small", tmp_path).load()
     assert seen.get("local_files_only") is True
+
+
+class _Loaded:
+    def __init__(self, *a, **k):
+        self.args, self.kwargs, self.loaded = a, k, False
+
+    def load(self):
+        self.loaded = True
+
+    def reset(self):
+        pass
+
+
+@pytest.mark.parametrize("engine", ["whisper", "openwakeword"])
+async def test_load_voice_picks_the_wake_engine(monkeypatch, engine):
+    import voice.speech_to_text as stt_mod
+    import voice.text_to_speech as tts_mod
+    import voice.wake_word as ww_mod
+    from config.settings import Settings
+    from voice.stack import load_voice
+    from voice.wake_whisper import WhisperWake
+    for mod, name in ((stt_mod, "SpeechToText"), (tts_mod, "TextToSpeech"), (ww_mod, "WakeWord"),
+                      (ww_mod, "VoiceActivity")):
+        monkeypatch.setattr(mod, name, type(name, (_Loaded,), {}))
+    s = Settings(voice=VoiceSettings(wake_engine=engine))
+    stack = await load_voice(s)
+    if engine == "whisper":
+        assert isinstance(stack.wake, WhisperWake)
+        assert stack.wake.stt.args[0] == "base" and stack.wake.stt.loaded     # the small fast model checks
+        assert stack.wake.stt.kwargs["threads"] == 1                            # 3x less CPU per check than 4
+        assert stack.wake.stt.kwargs["quiet"] is True                           # overheard speech is not logged
+        assert stack.wake.vad is not stack.vad                                 # its own detector state
+    else:
+        assert type(stack.wake).__name__ == "WakeWord"
+
+
+def test_whisper_is_the_default_wake_engine():
+    assert VoiceSettings().wake_engine == "whisper" and VoiceSettings().wake_whisper_model == "base"
+
+
+async def test_listen_beep_is_not_garbage_collected_while_playing(caplog):
+    """The log showed 'Task was destroyed but it is pending! ... Speaker.play()': the beep was cut off."""
+    import gc
+
+    class SlowCue:
+        async def play(self, audio, rate):
+            await asyncio.get_running_loop().create_future()      # like a speaker waiting on its audio thread
+
+    a, _ = assistant(None, FakeSTT(), None, cfg=CFG.model_copy(update={"earcons": True}))
+    a.cue_speaker = SlowCue()
+    a._cue(np.zeros(10, np.int16))
+    await asyncio.sleep(0.01)
+    gc.collect()
+    await asyncio.sleep(0.01)
+    assert "Task was destroyed" not in caplog.text
+
+
+def test_the_wake_check_never_writes_what_it_overheard_to_the_log(monkeypatch, tmp_path, caplog):
+    """It transcribes every sentence anyone says near the mic: those must not end up in jarvis.log."""
+    import logging
+    import sys
+    import types
+    from voice.speech_to_text import SpeechToText
+
+    class Seg:
+        text, no_speech_prob, avg_logprob = "my bank pin is in the drawer", 0.01, -0.2
+
+    class Model:
+        def __init__(self, *a, **k):
+            pass
+
+        def transcribe(self, *a, **k):
+            return [Seg()], None
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = Model
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+    caplog.set_level(logging.INFO)
+    assert SpeechToText("base", tmp_path, quiet=True).transcribe(np.zeros(1280, np.int16)).text.startswith("my bank")
+    assert "bank" not in caplog.text
+    SpeechToText("small", tmp_path).transcribe(np.zeros(1280, np.int16))     # what you say TO Jarvis is still logged
+    assert "bank" in caplog.text

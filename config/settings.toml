@@ -68,7 +68,11 @@ prompt_chars = 1200              # how much of the memory the AI sees with every
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
 
 [voice]
-wake_model = "hey_jarvis_v0.1"   # say "Hey Jarvis"
+wake_engine = "whisper"          # "whisper": say "Jarvis, ..." (any accent); "openwakeword": the hey_jarvis model
+wake_whisper_model = "base"      # checks the first words of each sentence heard
+wake_whisper_threads = 1         # one thread costs a third of the CPU of four, ~0.2 s slower
+wake_window = 1.5                # seconds of each sentence checked for "Jarvis"
+wake_model = "hey_jarvis_v0.1"   # openwakeword only: say "Hey Jarvis"
 wake_enabled = true              # false: summon with the tray icon or the hotkey instead
 wake_threshold = 0.5             # wakes instantly at this score
 wake_confirm = 0.3               # from here up to wake_threshold, Whisper checks it really heard "Jarvis" (0 = off)

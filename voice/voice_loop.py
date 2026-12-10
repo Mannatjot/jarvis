@@ -1,13 +1,18 @@
 """The voice assistant: wake word -> listen -> think -> speak -> follow-up.
 
+Two wake engines: voice/wake_whisper.WhisperWake (the default) wakes on a sentence starting with "Jarvis"
+and hands the whole sentence over ("Jarvis, open notepad" in one breath); voice/wake_word.WakeWord is the
+openWakeWord "hey_jarvis" model, with a Whisper double-check for borderline scores.
+
 States (shown to the user as the indicator):
-  idle       only the wake word model runs (about 2 % of one CPU core)
+  idle       only the wake detector runs (about 2 % of one CPU core in a quiet room)
   listening  recording until you stop talking (Silero VAD)
   thinking   Whisper, then the router or Qwen and tools
   speaking   Piper voice
 
-Interruptions: saying "Hey Jarvis" while JARVIS is thinking cancels the request;
-while it is speaking it stops talking. Either way it listens again straight away.
+Interruptions: saying "Jarvis, ..." while JARVIS is thinking cancels the request; while it is
+speaking it stops talking. Either way it listens again straight away (with the Whisper engine, what
+followed "Jarvis" is the next request).
 
 After answering, it listens for a follow-up for a few seconds without the wake
 word. Silence, "thanks", "never mind" etc. end the conversation.
@@ -32,6 +37,7 @@ from security.gui_confirm import ask_yes_no
 from voice.audio_manager import DONE_TONE, LISTEN_TONE
 from voice.endpointing import Endpointer
 from voice.speech_to_text import Transcript
+from voice.wake_whisper import WakeHit
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +110,10 @@ class VoiceAssistant:
         self._mic_cm: contextlib.AbstractAsyncContextManager | None = None
         self._summoned = False
         self._poke = asyncio.Event()        # summon, announce or a wake-word switch while waiting with the mic off
+        # Whisper wake (voice/wake_whisper.py): it hands over the whole sentence that started with "Jarvis".
+        self.spotter = wake if callable(getattr(wake, "feed", None)) else None
+        self._barge: WakeHit | None = None  # "Jarvis, ..." said over JARVIS: the next request
+        self._cues: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------------ public
 
@@ -130,6 +140,7 @@ class VoiceAssistant:
         recent: deque[np.ndarray] = deque(maxlen=_RECENT_CHUNKS)
         try:
             while max_conversations is None or self.conversations < max_conversations:
+                first: WakeHit | None = None
                 while not self._announcements.empty():
                     await self._open_mic()           # it listens for "Hey Jarvis" to stop the announcement
                     await self.say(self._announcements.get_nowait(), watch=True)
@@ -144,7 +155,14 @@ class VoiceAssistant:
                         continue
                 else:
                     await self._open_mic()
-                    if not self._summoned:
+                    if not self._summoned and self.spotter is not None:
+                        hit = await self.spotter.feed(await self.mic.read())
+                        if hit is None and not self._summoned:
+                            continue
+                        if hit is not None:
+                            log.info("wake word (Whisper heard %r)", hit.text)
+                            first = hit
+                    elif not self._summoned:
                         chunk = await self.mic.read()
                         recent.append(chunk)
                         if not self._summoned:
@@ -158,12 +176,13 @@ class VoiceAssistant:
                 summoned, self._summoned = self._summoned, False
                 if summoned:
                     log.info("summoned")
+                    first = None
                     await self._open_mic()
                     self.mic.drain()                 # nothing said before the summon counts
                 self.conversations += 1
                 recent.clear()
                 try:
-                    await self.conversation()
+                    await self.conversation(first)
                 finally:
                     self._back_to_idle()
         finally:
@@ -198,11 +217,18 @@ class VoiceAssistant:
 
     # ------------------------------------------------------------------ steps
 
-    async def conversation(self) -> None:
-        self._cue(LISTEN_TONE)
+    async def conversation(self, first: WakeHit | None = None) -> None:
+        if first is None:
+            self._cue(LISTEN_TONE)
+        pending = first
         follow_up = after_interrupt = retried = False
         while True:
-            heard = await self.listen(self.cfg.follow_up if follow_up else self.cfg.listen_timeout)
+            if pending is None:
+                pending = self._take_barge()
+            if pending is not None:
+                heard, pending = await self._finish(pending), None
+            else:
+                heard = await self.listen(self.cfg.follow_up if follow_up else self.cfg.listen_timeout)
             if heard is None:                                  # nobody spoke
                 return
             if not heard.confident or not heard.text:
@@ -256,7 +282,8 @@ class VoiceAssistant:
             self._set(State.SPEAKING, text)
             await self.speaker.play(audio, self.tts.rate)
             barged = False
-        self.mic.drain()                                       # drop JARVIS's own voice from the mic buffer
+        if self._barge is None:                                # keep the rest of "Jarvis, ..." said over it
+            self.mic.drain()                                   # drop JARVIS's own voice from the mic buffer
         return barged
 
     # ------------------------------------------------------------------ helpers
@@ -291,15 +318,52 @@ class VoiceAssistant:
         while True:
             async with self.mic_lock:
                 chunk = await self.mic.read()
+            if self.spotter is not None:
+                hit = await self.spotter.feed(chunk)
+                if hit is not None:
+                    log.info("interrupted: Whisper heard %r", hit.text)
+                    self._barge = hit
+                    return
+                continue
             if self.wake.score(chunk) >= self.cfg.wake_threshold_busy:
                 self.wake.reset()
                 return
 
+    def _take_barge(self) -> WakeHit | None:
+        """A "Jarvis, ..." said over JARVIS becomes the next request, unless it was just "Jarvis"."""
+        hit, self._barge = self._barge, None
+        if hit is not None and (not hit.finished or strip_wake_word(hit.text)):
+            return hit
+        return None
+
+    async def _finish(self, hit: WakeHit) -> Transcript:
+        """The sentence that woke JARVIS: record to its end, then transcribe all of it."""
+        self._set(State.LISTENING)
+        if hit.finished and not strip_wake_word(hit.text):
+            return Transcript(hit.text, confident=True)    # just "Jarvis": the check already heard it all
+        chunks, quiet = [hit.audio], 0
+        n = len(hit.audio) // 1280
+        end = max(1, int(self.cfg.end_silence / 0.08))
+        cap = int(self.cfg.max_utterance / 0.08)
+        self.vad.reset()
+        while not hit.finished and quiet < end and n < cap:
+            chunk = await self.mic.read()
+            chunks.append(chunk)
+            n += 1
+            quiet = quiet + 1 if self.vad.prob(chunk) < 0.3 else 0
+        self._set(State.THINKING, "recognising speech")
+        return await asyncio.to_thread(self.stt.transcribe, np.concatenate(chunks))
+
     def _cue(self, sound) -> None:
         if self.cfg.earcons and self.cue_speaker is not None:
-            asyncio.ensure_future(self.cue_speaker.play(sound, 22050))
+            # keep a reference until it ends: asyncio only holds tasks weakly, and a beep waiting on the
+            # audio thread was garbage-collected mid-play ("Task was destroyed but it is pending")
+            task = asyncio.ensure_future(self.cue_speaker.play(sound, 22050))
+            self._cues.add(task)
+            task.add_done_callback(self._cues.discard)
 
     def _back_to_idle(self) -> None:
+        self._barge = None
         self.wake.reset()
         self.mic.drain()
         self._set(State.IDLE)

@@ -67,6 +67,12 @@ class PcHelperSettings(_Strict):
 
 
 class VoiceSettings(_Strict):
+    # whisper: a sentence starting with "Jarvis" wakes it (works with any accent; costs CPU while people talk).
+    # openwakeword: the "hey_jarvis" model below (cheapest, but it scored the user's voice 0.00-0.15).
+    wake_engine: Literal["whisper", "openwakeword"] = "whisper"
+    wake_whisper_model: str = "base"               # the model that checks the first words of each sentence
+    wake_whisper_threads: int = Field(1, ge=1, le=16)  # 1 thread: ~1.1 CPU-seconds a check; 4 threads: ~3.6
+    wake_window: float = Field(1.5, ge=0.5, le=4.0)   # seconds of a sentence checked for "Jarvis"
     wake_model: str = "hey_jarvis_v0.1"            # file in models/openwakeword (.onnx)
     wake_enabled: bool = True                      # off: summon with the tray icon or the hotkey instead
     wake_threshold: float = Field(0.5, gt=0, lt=1)

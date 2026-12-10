@@ -30,7 +30,10 @@ class WakeWord:
 class VoiceActivity:
     def __init__(self, model_dir: Path):
         from openwakeword.vad import VAD
-        self._vad = VAD(model_path=str(model_dir / "silero_vad.onnx"))
+        path = model_dir / "silero_vad.onnx"
+        if not path.exists():
+            raise FileNotFoundError(f"Voice activity model not found: {path}")
+        self._vad = VAD(model_path=str(path))
 
     def prob(self, chunk: np.ndarray) -> float:
         """Probability that this 80 ms chunk contains speech."""
