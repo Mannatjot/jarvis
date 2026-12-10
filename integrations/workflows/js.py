@@ -180,6 +180,7 @@ const enc = encodeURIComponent;
 const query = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '')
   .map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');
 const name = (from) => { const s = String(from || '').trim(); const m = s.match(/^"?([^"<]+?)"?\s*<[^>]+>$/); return (m ? m[1] : s).slice(0, 60); };
+const stop = (t) => /[.!?…]$/.test(String(t).trim()) ? String(t).trim() : String(t).trim() + '.';
 const header = (msg, h) => (((msg.payload || {}).headers || []).find((x) => x.name.toLowerCase() === h.toLowerCase()) || {}).value || '';
 function googleProblem(r) {
   const e = r && r.error;

@@ -216,3 +216,27 @@ async def test_unload_sends_keep_alive_zero():
     async with client_with(h) as c:
         await c.unload()
     assert seen == {"model": "qwen2.5:7b", "keep_alive": 0}
+
+
+
+async def test_chat_retries_once_when_the_model_crashes_while_loading():
+    calls = []
+    def h(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(500, json={"error": "llama-server process has terminated: exit status 0xc0000409: CUDA error"})
+        return reply({"role": "assistant", "content": "Hi."})
+    async with client_with(h) as c:
+        r = await c.chat([{"role": "user", "content": "hi"}])
+    assert r.content == "Hi." and len(calls) == 2
+
+
+async def test_other_server_errors_are_not_retried():
+    calls = []
+    def h(req):
+        calls.append(1)
+        return httpx.Response(500, json={"error": "something else"})
+    async with client_with(h) as c:
+        with pytest.raises(OllamaResponseError):
+            await c.chat([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1

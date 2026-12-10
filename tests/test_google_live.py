@@ -30,14 +30,17 @@ def call(name, **inputs):
     return asyncio.run(go())
 
 
-try:
-    httpx.get(f"{S.n8n.url}/healthz", timeout=3, trust_env=False)
-    FIRST = call("calendar_next")
-except Exception as e:                                   # n8n down or not set up
-    pytest.skip(f"n8n is not reachable: {e}", allow_module_level=True)
-if FIRST.get("ok") is False and "Google" in FIRST.get("say", "") and ("connect" in FIRST["say"].lower()
-                                                                   or "couldn't reach" in FIRST["say"]):
-    pytest.skip("the JARVIS Google sign-in isn't connected yet (see README)", allow_module_level=True)
+@pytest.fixture(autouse=True, scope="module")
+def google_connected():
+    """Checked when the live tests run, not when the file is loaded (a unit-test run must not call Google)."""
+    try:
+        httpx.get(f"{S.n8n.url}/healthz", timeout=3, trust_env=False)
+        first = call("calendar_next")
+    except Exception as e:                               # n8n down or not set up
+        pytest.skip(f"n8n is not reachable: {e}")
+    say = first.get("say", "")
+    if first.get("ok") is False and ("connect" in say.lower() or "couldn't reach" in say):
+        pytest.skip("the JARVIS Google sign-in isn't connected yet (see README)")
 
 
 def test_mail_check():

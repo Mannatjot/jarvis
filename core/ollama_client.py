@@ -12,6 +12,7 @@ Cancelling the awaiting task (asyncio) aborts the HTTP request, which is how
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -28,6 +29,10 @@ log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- errors
+
+_LOAD_CRASH = re.compile(r"llama-server|process has terminated|CUDA error|load failed|model runner has unexpectedly stopped",
+                         re.I)
+
 
 class OllamaError(Exception):
     """Base class. `user_message` is safe to show or speak to the user."""
@@ -234,7 +239,16 @@ class OllamaClient:
         if tools:
             payload["tools"] = list(tools)
         t0 = time.perf_counter()
-        data = await self._post("/api/chat", payload)
+        try:
+            data = await self._post("/api/chat", payload)
+        except OllamaResponseError as e:
+            # The model's server process can die while loading (seen once: a CUDA error on this GPU);
+            # Ollama starts a fresh one on the next request, which then works. One retry.
+            if not _LOAD_CRASH.search(e.detail):
+                raise
+            log.warning("chat: the model's server crashed while loading, trying once more: %s", e.detail[:160])
+            await asyncio.sleep(1.5)
+            data = await self._post("/api/chat", payload)
         seconds = time.perf_counter() - t0
 
         msg = data.get("message")

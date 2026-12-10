@@ -532,7 +532,7 @@ const n = (list.messages || []).length, more = list.nextPageToken ? 'more than 5
 if (!n) return [{ json: { ok: true, unread: 0, say: 'No unread emails in your inbox.' } }];
 const mails = $input.all().map((i) => i.json).filter((m) => m.id && !m.error)
   .map((m) => ({ from: name(header(m, 'From')), subject: header(m, 'Subject').slice(0, 120) || '(no subject)' }));
-const say = `You have ${more} unread email${n === 1 ? '' : 's'}. ` + mails.map((m) => `From ${m.from}: ${m.subject}.`).join(' ')
+const say = `You have ${more} unread email${n === 1 ? '' : 's'}. ` + mails.map((m) => `From ${m.from}: ${stop(m.subject)}`).join(' ')
   + (n > mails.length ? ` And ${list.nextPageToken ? 'many' : n - mails.length} more.` : '');
 return [{ json: { ok: true, unread: n, mails, say } }];""")
 
@@ -689,7 +689,7 @@ return out;"""}, 660)
     meta = google_http(f, "Google new mail", 1100)
     say_mail = f.node("Mail notice", "code", 2, {"jsCode": SETTINGS + GOOGLE + r"""
 return $input.all().map((i) => i.json).filter((m) => m.id && !m.error)
-  .map((m) => ({ json: { text: `New email from ${name(header(m, 'From'))}: ${header(m, 'Subject').slice(0, 120) || '(no subject)'}.` } }));"""}, 1320)
+  .map((m) => ({ json: { text: `New email from ${name(header(m, 'From'))}: ${stop(header(m, 'Subject').slice(0, 120) || '(no subject)')}` } }));"""}, 1320)
     f.link(trig, prep)
     f.link(call, sort)
     f.link(sort, split_ev)
