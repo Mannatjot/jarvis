@@ -17,6 +17,7 @@ from config.settings import Settings
 from core.agent import Agent, EventSink
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient
+from core.game_mode import GameWatch, fullscreen_app_in_front
 from core.router import Router, history_request, info_request, mail_summary_request, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
@@ -50,6 +51,7 @@ class Orchestrator:
                  llm: OllamaClient | None = None, desktop: DesktopBackend | None = None,
                  browser: BrowserBackend | None = None):
         self.settings = settings
+        self.approver = approver
         self.audit = AuditLogger(settings.paths.data / "audit")
         self.registry = ToolRegistry(PermissionManager(approver), self.audit)
         self.helper = helper or PcHelper(settings.pc_helper.install_path, settings.pc_helper.port,
@@ -74,6 +76,11 @@ class Orchestrator:
         self.n8n: N8nClient | None = None
         self.inbox: InboxServer | None = None
         self._helper_start: asyncio.Future | None = None
+        # game mode: a full-screen app is in front (its program name), so Qwen stays off the GPU
+        self.game_mode: str | None = None
+        self.game_detector = fullscreen_app_in_front
+        self.game_check_every = 2.0
+        self._game_watch: asyncio.Future | None = None
         if ns.enabled:
             self.n8n = N8nClient(ns.url, self.n8n_token, timeout=ns.timeout)
             catalog = load_catalog()
@@ -106,6 +113,9 @@ class Orchestrator:
         ensure = getattr(self.helper, "ensure_running", None)
         if ensure is not None and self._helper_start is None:
             self._helper_start = asyncio.ensure_future(ensure())     # kept: asyncio holds tasks weakly
+        if self._game_watch is None:
+            watch = GameWatch(self.game_detector, self.set_game_mode, self.game_check_every)
+            self._game_watch = asyncio.ensure_future(watch.run())
         if self.n8n is None or not self.n8n_token or self.inbox is not None:
             return
         inbox = InboxServer(self.settings.n8n.inbox_port, self.n8n_token, self._on_notification)
@@ -184,11 +194,11 @@ class Orchestrator:
             if not result.data.get("unreachable"):
                 return "n8n", result.message
         if self.memory and (day := history_request(text)):
-            return "agent", await self.agent.handle(text, day)    # read that day's log, then sum it up, no tools
+            return "agent", await self._agent(text, day)    # read that day's log, then sum it up, no tools
         if self.settings.n8n.enabled and (mail := mail_summary_request(text)):
-            return "agent", await self.agent.handle(text, mail)   # read it, then summarise with no tools on offer
+            return "agent", await self._agent(text, mail)   # read it, then summarise with no tools on offer
         q = web_question(text)                 # fresh facts: search first, then the model answers from it
-        answer = await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
+        answer = await self._agent(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
         return "agent", self._honest_about_actions(self._honest_about_memory(answer))
 
     _MEMORY_CLAIM = re.compile(r"\b(?:i'?ll|i will|i'?ve|i have|i'?m going to|i shall)\s+(?:now\s+|make sure to\s+|definitely\s+)?"
@@ -229,6 +239,40 @@ class Orchestrator:
         log.warning("model claimed an action without a tool: %r", answer[:120])
         return honest
 
+    # ------------------------------------------------------------------ game mode
+
+    GAME_QUESTION = "That needs the AI model, which will slow your game for a few seconds. Go ahead?"
+    GAME_DECLINED = "OK, I'll leave it. Ask me again after your game."
+
+    async def set_game_mode(self, app: str | None) -> None:
+        """A full-screen app came to the front (its name) or went away (None)."""
+        if app == self.game_mode:
+            return
+        self.game_mode = app
+        log.info("game mode %s", f"on ({app})" if app else "off")
+        if app:
+            await self._free_gpu()
+
+    async def _free_gpu(self) -> None:
+        unload = getattr(self.llm, "unload", None)
+        if unload is None:
+            return
+        try:
+            await unload()
+        except Exception as e:                            # Ollama not running: nothing to free
+            log.debug("unloading the model failed: %s", e)
+
+    async def _agent(self, text: str, prefetch=None) -> str:
+        """Qwen. During a game it asks first (the user's choice), and frees the GPU again afterwards."""
+        if not self.game_mode:
+            return await self.agent.handle(text, prefetch)
+        if not await self.approver.confirm(self.GAME_QUESTION):
+            return self.GAME_DECLINED
+        try:
+            return await self.agent.handle(text, prefetch)
+        finally:
+            await self._free_gpu()
+
     def emergency_stop(self) -> None:
         """Stop everything now. Call on the event loop (from another thread: loop.call_soon_threadsafe)."""
         self._stopping = True
@@ -259,6 +303,8 @@ class Orchestrator:
 
     async def aclose(self) -> None:
         self.timers.cancel_all()
+        if self._game_watch is not None:
+            self._game_watch.cancel()
         if self._helper_start is not None and not self._helper_start.done():
             self._helper_start.cancel()
         self.desktop.close()

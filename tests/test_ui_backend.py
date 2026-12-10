@@ -284,3 +284,24 @@ def test_notifications_reach_the_bridge(app):
         assert wait_until(lambda: rec.of("notice") == [("Your timer is done.",)])
     finally:
         b.shutdown()
+
+
+def test_no_warm_up_during_a_game(app):
+    """Loading Qwen on every "Jarvis" took 4 GB of VRAM from GTA mid-game."""
+    bridge = Bridge()
+    llm = FakeLoad()
+    b, made = backend(bridge, {"llm": llm})
+
+    async def not_loaded():
+        return False
+    b.model_loaded = not_loaded
+    try:
+        made["jarvis"].game_mode = "GTA5.exe"
+        b.loop.call_soon_threadsafe(b._on_voice_state, State.LISTENING, "")
+        time.sleep(0.2)
+        assert llm.loads == 0
+        made["jarvis"].game_mode = None
+        b.loop.call_soon_threadsafe(b._on_voice_state, State.LISTENING, "")
+        assert wait_until(lambda: llm.loads == 1)
+    finally:
+        b.shutdown()

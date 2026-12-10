@@ -263,7 +263,10 @@ class Backend:
             self._warming = asyncio.ensure_future(self._warm_llm())
 
     async def _warm_llm(self) -> None:
-        """Load Qwen while the user is still talking, so it isn't held on the GPU all day."""
+        """Load Qwen while the user is still talking, so it isn't held on the GPU all day. Not during a
+        game: that took 4 GB of VRAM from GTA (Qwen loads only if the user agrees, see Orchestrator._agent)."""
+        if getattr(self.jarvis, "game_mode", None):
+            return
         try:
             if not await self.model_loaded():
                 await self.jarvis.llm.load()

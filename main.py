@@ -389,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_memory(settings, args.words)
     if args.command == "avatar-demo":
         return cmd_avatar_demo(settings, args.seconds)
+    if args.command in ("background", "voice"):
+        from core.game_mode import lower_priority
+        lower_priority()                                  # a game always wins over JARVIS for the CPU
     if args.command == "background" and args.quit:
         from ui.single_instance import notify_running
         if notify_running(message="quit"):
