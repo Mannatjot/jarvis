@@ -5,8 +5,11 @@ from PySide6.QtGui import QColor
 NAVY = QColor("#071423")
 PANEL = QColor("#0c1f33")
 CYAN = QColor("#7fe3ff")
+ELECTRIC = QColor("#2ec5ff")       # the orb's glow and active parts
+ICE = QColor("#bff4ff")            # highlights
 GOLD = QColor("#f2b84b")
-DANGER = QColor("#ff7a6b")
+DANGER = QColor("#ff5a4a")
+EMBER = QColor("#ff8a3d")
 TEXT = QColor("#d8e6f2")
 DIM = QColor("#7d93a8")
 LINE = QColor("#1e3a55")

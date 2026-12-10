@@ -4,9 +4,11 @@ A small frameless, see-through, always-on-top window, drawn with QPainter on the
 so the GPU stays free for Qwen and the user's own ML work). It repaints 30 times a second while
 active, 12 while idle, and not at all while hidden.
 
-States: idle (slow breathing glow), listening (cyan rings and a mic), thinking (orbiting particles),
-speaking (bars and glow following the voice level), executing (a gold arc sweeping round) and
-error (an orange-red flash for 2 seconds, then back to what it was doing).
+Anatomy: a soft halo, a ticked instrument ring with four markers, a segmented ring turning the
+other way, and a glass core holding JARVIS's mark (a hexagonal aperture).
+States: idle (dim, slow), listening (dashed sonar rings and a mic), thinking (comets on three tilted
+orbits), speaking (an equaliser round the orb follows the voice), executing (a gold-to-cyan sweep and
+a spinning mark) and error (a broken red ring and a warning sign for 2 s, then back).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from ui import theme
@@ -199,151 +201,258 @@ class Orb(QWidget):
         r = self.orb_size / 2 * scale
         flash = 0.0
         if state == "error":
-            e = now - self._error_at
-            flash = 0.55 + 0.45 * math.cos(e * math.tau * 1.5)
-        accent = theme.DANGER if state == "error" else theme.CYAN
+            flash = 0.55 + 0.45 * math.cos((now - self._error_at) * math.tau * 1.5)
+        accent = theme.DANGER if state == "error" else theme.ELECTRIC
 
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
 
-        # outer glow: drawn once per colour, then reused with a changing opacity (the soft gradient is
-        # the most expensive thing to draw)
-        glow = {"idle": 0.16 + 0.08 * math.sin(now * math.tau / 4), "listening": 0.36, "thinking": 0.28,
-                "speaking": 0.22 + 0.4 * level, "executing": 0.26, "error": 0.3 + 0.35 * flash}[state]
-        p.setOpacity(min(1.0, glow))
+        # 1. halo: drawn once per colour and reused with a changing opacity (soft gradients are expensive)
+        halo = {"idle": 0.2 + 0.08 * math.sin(now * math.tau / 5), "listening": 0.45, "thinking": 0.34,
+                "speaking": 0.3 + 0.45 * level, "executing": 0.32, "error": 0.35 + 0.4 * flash}[state]
+        p.setOpacity(min(1.0, halo))
         self._blit(p, self._sprite("glow", accent), c, r * 1.45)
         p.setOpacity(1.0)
-        p.setPen(Qt.NoPen)
 
+        # 2. what happens outside the instrument ring
         if state == "listening":
-            for k in range(3):
-                ph = (now * 0.8 + k / 3) % 1.0
-                p.setPen(QPen(alpha(theme.CYAN, 0.55 * (1 - ph)), 2))
-                p.setBrush(Qt.NoBrush)
-                rr = r * (0.9 + 0.5 * ph)
-                p.drawEllipse(c, rr, rr)
+            self._sonar(p, c, r, now)
+        elif state == "speaking":
+            self._equaliser(p, c, r, now, level)
+        elif state == "thinking":
+            self._orbits(p, c, r, now, behind=True)
 
-        # core
-        core = r * 0.82 * (1 + 0.07 * level)
-        self._blit(p, self._sprite("core", theme.CYAN), c, core)
-        p.setPen(Qt.NoPen)
+        # 3. the instrument ring: ticks and four markers, slowly turning
+        turn = {"idle": 4, "listening": 10, "thinking": 24, "speaking": 8, "executing": 40, "error": 0}[state]
+        ring_a = {"idle": 0.55, "error": 0.5 + 0.4 * flash}.get(state, 0.9)
+        p.save()
+        p.translate(c)
+        p.rotate((now * turn) % 360)
+        p.setOpacity(ring_a)
+        self._blit(p, self._sprite("ticks", theme.DANGER if state == "error" else theme.CYAN), QPointF(0, 0), r * 1.0)
+        p.restore()
+
+        # 4. the segmented ring, turning the other way
+        self._segments(p, c, r * 0.86, now, state, level, flash)
+
+        # 5. the glass core
+        core = r * 0.68 * (1 + 0.05 * level)
+        self._blit(p, self._sprite("core", theme.NAVY), c, core)
         if state == "error":
-            p.setBrush(alpha(theme.DANGER, 0.22 + 0.2 * flash))
+            p.setPen(Qt.NoPen)
+            p.setBrush(alpha(theme.DANGER, 0.25 + 0.2 * flash))
             p.drawEllipse(c, core, core)
-
-        # rim
-        rim = {"idle": 0.45 + 0.15 * math.sin(now * math.tau / 4), "error": 0.6 + 0.4 * flash}.get(state, 0.85)
-        p.setPen(QPen(alpha(accent, rim), 2))
+        p.setPen(QPen(alpha(accent, 0.55 if state == "idle" else 0.95), 1.4))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, core, core)
+        self._blit(p, self._sprite("shine", theme.ICE), c, core)
 
-        getattr(self, f"_draw_{state}")(p, c, r, core, now, level, flash)
+        # 6. what's inside
+        if state == "listening":
+            self._mic(p, c, core, now)
+        elif state == "error":
+            self._warning(p, c, core, flash)
+        else:
+            spin = {"executing": now * 90, "thinking": now * 30}.get(state, 0.0)
+            bright = {"idle": 0.55 + 0.15 * math.sin(now * math.tau / 5), "speaking": 0.7 + 0.3 * level}.get(state, 0.9)
+            self._emblem(p, c, core * (1 + 0.12 * level), spin, bright, gold=state == "executing")
+        if state == "thinking":
+            self._orbits(p, c, r, now, behind=False)
         p.end()
 
+    # ---------------------------------------------------------------- cached layers
+
     def _sprite(self, kind: str, color: QColor) -> QPixmap:
-        """The glow or the core, drawn once at full size (radius = half the widget) and cached."""
-        key = (kind, color.name())
+        """A layer drawn once (radius = half the widget) at the screen's pixel density, then reused."""
+        dpr = self.devicePixelRatioF() or 1.0
+        key = (kind, color.name(), dpr)
         cached = self._sprites.get(key)
         if cached is not None:
             return cached
         side = self.width()
-        pix = QPixmap(side, side)
+        pix = QPixmap(int(side * dpr), int(side * dpr))
+        pix.setDevicePixelRatio(dpr)
         pix.fill(Qt.transparent)
         q = QPainter(pix)
         q.setRenderHint(QPainter.Antialiasing)
-        q.setPen(Qt.NoPen)
         c, rad = QPointF(side / 2, side / 2), side / 2
+        q.setPen(Qt.NoPen)
         if kind == "glow":
             g = QRadialGradient(c, rad)
-            g.setColorAt(0.45, color)
+            g.setColorAt(0.42, color)
+            g.setColorAt(0.62, alpha(color, 0.35))
             g.setColorAt(1.0, alpha(color, 0.0))
-        else:
-            g = QRadialGradient(QPointF(c.x() - rad * 0.3, c.y() - rad * 0.35), rad * 1.4)
-            g.setColorAt(0.0, QColor("#16405f"))
-            g.setColorAt(0.55, theme.PANEL)
-            g.setColorAt(1.0, theme.NAVY)
-        q.setBrush(g)
-        q.drawEllipse(c, rad, rad)
+            q.setBrush(g)
+            q.drawEllipse(c, rad, rad)
+        elif kind == "core":
+            g = QRadialGradient(QPointF(c.x() - rad * 0.25, c.y() - rad * 0.3), rad * 1.35)
+            g.setColorAt(0.0, QColor("#15476b"))
+            g.setColorAt(0.5, QColor("#0a2238"))
+            g.setColorAt(1.0, color)
+            q.setBrush(g)
+            q.drawEllipse(c, rad, rad)
+            rim = QRadialGradient(QPointF(c.x(), c.y() + rad * 0.55), rad * 0.9)   # light coming up from below
+            rim.setColorAt(0.0, alpha(theme.ELECTRIC, 0.35))
+            rim.setColorAt(1.0, alpha(theme.ELECTRIC, 0.0))
+            q.setBrush(rim)
+            q.drawEllipse(c, rad, rad)
+        elif kind == "shine":                       # a glass highlight, top left
+            g = QRadialGradient(QPointF(c.x() - rad * 0.35, c.y() - rad * 0.55), rad * 0.75)
+            g.setColorAt(0.0, alpha(color, 0.38))
+            g.setColorAt(1.0, alpha(color, 0.0))
+            q.setBrush(g)
+            q.drawEllipse(QPointF(c.x() - rad * 0.2, c.y() - rad * 0.4), rad * 0.62, rad * 0.4)
+        elif kind == "ticks":                       # radius rad: 72 ticks, a long one every 30 degrees, 4 markers
+            line = rad / 1.0
+            q.setPen(QPen(alpha(color, 0.45), 1.0))
+            q.setBrush(Qt.NoBrush)
+            q.drawEllipse(c, line * 0.94, line * 0.94)
+            for i in range(72):
+                a = math.radians(i * 5)
+                long = i % 6 == 0
+                inner = line * (0.86 if long else 0.9)
+                q.setPen(QPen(alpha(color, 0.95 if long else 0.5), 1.3 if long else 1.0))
+                q.drawLine(QPointF(c.x() + inner * math.cos(a), c.y() + inner * math.sin(a)),
+                           QPointF(c.x() + line * 0.94 * math.cos(a), c.y() + line * 0.94 * math.sin(a)))
+            q.setPen(Qt.NoPen)
+            for k in range(4):
+                a = math.radians(k * 90 - 90)
+                m = QPointF(c.x() + line * 0.985 * math.cos(a), c.y() + line * 0.985 * math.sin(a))
+                q.setBrush(theme.GOLD if k == 0 and color != theme.DANGER else color)
+                s = line * 0.035
+                q.drawPolygon(QPolygonF([QPointF(m.x(), m.y() - s), QPointF(m.x() + s, m.y()),
+                                         QPointF(m.x(), m.y() + s), QPointF(m.x() - s, m.y())]))
         q.end()
         self._sprites[key] = pix
         return pix
 
     @staticmethod
     def _blit(p: QPainter, pix: QPixmap, c: QPointF, radius: float) -> None:
-        p.drawPixmap(QRectF(c.x() - radius, c.y() - radius, radius * 2, radius * 2), pix, QRectF(pix.rect()))
+        p.drawPixmap(QRectF(c.x() - radius, c.y() - radius, radius * 2, radius * 2), pix,
+                     QRectF(0, 0, pix.width(), pix.height()))
 
-    def _draw_idle(self, p, c, r, core, now, level, flash) -> None:
-        a = 0.3 + 0.12 * math.sin(now * math.tau / 4)
-        p.setPen(QPen(alpha(theme.CYAN, a), 1.5))
-        start = int((now * 20) % 360 * 16)
-        p.drawArc(QRectF(c.x() - core * 0.45, c.y() - core * 0.45, core * 0.9, core * 0.9), start, 120 * 16)
-        p.drawArc(QRectF(c.x() - core * 0.45, c.y() - core * 0.45, core * 0.9, core * 0.9), start + 180 * 16, 120 * 16)
-        p.setPen(Qt.NoPen)
-        p.setBrush(alpha(theme.CYAN, a + 0.25))
-        p.drawEllipse(c, core * 0.09, core * 0.09)
+    # ---------------------------------------------------------------- moving parts
 
-    def _draw_listening(self, p, c, r, core, now, level, flash) -> None:
-        pulse = 0.75 + 0.25 * math.sin(now * math.tau * 1.2)
-        pen = QPen(alpha(theme.CYAN, pulse), max(2.0, core * 0.07), Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        w, h = core * 0.3, core * 0.52
-        p.setBrush(alpha(theme.CYAN, 0.18 * pulse))
-        p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - h * 0.72, w, h), w / 2, w / 2)
+    def _segments(self, p, c, rad, now, state, level, flash) -> None:
+        box = QRectF(c.x() - rad, c.y() - rad, rad * 2, rad * 2)
         p.setBrush(Qt.NoBrush)
-        arc = QRectF(c.x() - w * 0.95, c.y() - h * 0.55, w * 1.9, h * 1.05)
-        p.drawArc(arc, 200 * 16, 140 * 16)
-        p.drawLine(QPointF(c.x(), c.y() + h * 0.5), QPointF(c.x(), c.y() + h * 0.72))
+        if state == "executing":                     # an open-ended progress sweep, gold into cyan
+            p.setPen(QPen(alpha(theme.CYAN, 0.16), 3.2))
+            p.drawEllipse(box)
+            head = -(now * 280) % 360                # turning clockwise: the tail trails counter-clockwise
+            grad = QConicalGradient(c, head)         # positions run counter-clockwise from the head
+            grad.setColorAt(0.0, theme.ICE)
+            grad.setColorAt(0.04, theme.ELECTRIC)
+            grad.setColorAt(0.2, alpha(theme.GOLD, 0.9))
+            grad.setColorAt(0.34, alpha(theme.GOLD, 0.0))
+            grad.setColorAt(1.0, alpha(theme.GOLD, 0.0))
+            p.setPen(QPen(QBrush(grad), 3.4, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(box, int(head * 16), int(120 * 16))
+            return
+        spin = -(now * {"idle": 7, "listening": 30, "thinking": 45, "speaking": 14, "error": 0}[state]) % 360
+        if state == "error":
+            jitter = 3 * math.sin(now * 23)
+            p.setPen(QPen(alpha(theme.DANGER, 0.6 + 0.4 * flash), 2.6, Qt.SolidLine, Qt.FlatCap))
+            for k in range(5):
+                p.drawArc(box, int((k * 72 + jitter) * 16), int(54 * 16))
+            return
+        layout = {"idle": ((0, 52, theme.CYAN), (120, 52, theme.CYAN), (240, 30, theme.GOLD)),
+                  "listening": ((0, 70, theme.ELECTRIC), (90, 70, theme.ELECTRIC), (180, 70, theme.ELECTRIC),
+                                (270, 40, theme.GOLD)),
+                  "thinking": tuple((k * 60, 22, theme.GOLD if k == 3 else theme.ELECTRIC) for k in range(6)),
+                  "speaking": ((0, 100, theme.ELECTRIC), (180, 100, theme.ELECTRIC), (110, 20, theme.GOLD))}[state]
+        a = {"idle": 0.5, "speaking": 0.5 + 0.5 * level}.get(state, 0.9)
+        for start, span, color in layout:
+            p.setPen(QPen(alpha(color, a), 2.4 if color != theme.GOLD else 2.0, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(box, int((spin + start) * 16), int(span * 16))
 
-    def _draw_thinking(self, p, c, r, core, now, level, flash) -> None:
-        p.setPen(Qt.NoPen)
-        for i in range(24):
-            inner = i % 2 == 0
-            orbit = core * (0.5 if inner else 0.72)
-            speed = 1.7 if inner else -1.05
-            ang = i * math.tau / 12 + speed * now
-            size = 1.6 + (i % 4) * 0.55
-            a = 0.45 + 0.45 * (0.5 + 0.5 * math.sin(now * 3 + i))
-            p.setBrush(alpha(theme.GOLD if i % 6 == 0 else theme.CYAN, a))
-            p.drawEllipse(QPointF(c.x() + orbit * math.cos(ang), c.y() + orbit * math.sin(ang)), size, size)
-        p.setBrush(alpha(theme.CYAN, 0.5 + 0.3 * math.sin(now * math.tau)))
-        p.drawEllipse(c, core * 0.12, core * 0.12)
-
-    def _draw_speaking(self, p, c, r, core, now, level, flash) -> None:
-        weights = (0.55, 0.8, 1.0, 0.8, 0.55)
-        bw = core * 0.11
-        gap = core * 0.07
-        x0 = c.x() - (len(weights) * bw + (len(weights) - 1) * gap) / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(alpha(theme.CYAN, 0.9))
-        for i, wgt in enumerate(weights):
-            h = core * (0.14 + 0.62 * wgt * max(level, 0.08) * (0.6 + 0.4 * math.sin(now * 9 + i * 1.3)))
-            p.drawRoundedRect(QRectF(x0 + i * (bw + gap), c.y() - h / 2, bw, h), bw / 2, bw / 2)
-        p.setPen(QPen(alpha(theme.CYAN, 0.25 + 0.5 * level), 1.5))
-        p.setBrush(Qt.NoBrush)
-        rr = r * (0.92 + 0.12 * level)
-        p.drawEllipse(c, rr, rr)
-
-    def _draw_executing(self, p, c, r, core, now, level, flash) -> None:
-        box = QRectF(c.x() - r * 0.95, c.y() - r * 0.95, r * 1.9, r * 1.9)
-        p.setPen(QPen(alpha(theme.GOLD, 0.18), 3))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(box)
-        p.setPen(QPen(alpha(theme.GOLD, 0.95), 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(box, int(-(now * 300) % 360 * 16), 100 * 16)
-        p.setPen(Qt.NoPen)
+    def _sonar(self, p, c, r, now) -> None:
         for k in range(3):
-            ang = now * 2.4 + k * math.tau / 3
-            p.setBrush(alpha(theme.GOLD, 0.85))
-            p.drawEllipse(QPointF(c.x() + core * 0.32 * math.cos(ang), c.y() + core * 0.32 * math.sin(ang)),
-                          core * 0.06, core * 0.06)
-        p.setBrush(alpha(theme.CYAN, 0.8))
-        p.drawEllipse(c, core * 0.1, core * 0.1)
+            ph = (now * 0.75 + k / 3) % 1.0
+            rr = r * (0.98 + 0.42 * ph)
+            pen = QPen(alpha(theme.ELECTRIC, 0.6 * (1 - ph) ** 1.4), 1.6, Qt.DashLine, Qt.FlatCap)
+            pen.setDashPattern([6, 4])
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(c, rr, rr)
 
-    def _draw_error(self, p, c, r, core, now, level, flash) -> None:
-        pen = QPen(alpha(theme.DANGER, 0.7 + 0.3 * flash), max(2.5, core * 0.09), Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        p.drawLine(QPointF(c.x(), c.y() - core * 0.36), QPointF(c.x(), c.y() + core * 0.1))
+    def _equaliser(self, p, c, r, now, level) -> None:
+        n = 48
+        base = r * 1.03
+        for i in range(n):
+            a = i * math.tau / n
+            wave = 0.5 + 0.5 * math.sin(i * 0.9 + now * 8.0) * math.cos(i * 0.37 - now * 5.3)
+            length = r * (0.03 + 0.3 * max(level, 0.05) * wave)
+            p.setPen(QPen(alpha(theme.ELECTRIC if i % 12 else theme.GOLD, 0.35 + 0.6 * wave), 2.0, Qt.SolidLine,
+                          Qt.RoundCap))
+            p.drawLine(QPointF(c.x() + base * math.cos(a), c.y() + base * math.sin(a)),
+                       QPointF(c.x() + (base + length) * math.cos(a), c.y() + (base + length) * math.sin(a)))
+
+    def _orbits(self, p, c, r, now, behind: bool) -> None:
+        """Three tilted orbits with a comet each. The far half is drawn before the core, the near half after."""
+        for k, tilt in enumerate((-25, 35, 95)):
+            p.save()
+            p.translate(c)
+            p.rotate(tilt)
+            rx, ry = r * 1.16, r * 0.36
+            if behind:
+                p.setPen(QPen(alpha(theme.ELECTRIC, 0.18), 1.0))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QPointF(0, 0), rx, ry)
+            ang = now * (1.5 + 0.35 * k) + k * 2.1
+            for t in range(6):                      # the comet and its tail
+                a = ang - t * 0.09
+                near = math.sin(a) > 0             # the lower half of the ellipse is in front of the core
+                if near == behind:
+                    continue
+                pt = QPointF(rx * math.cos(a), ry * math.sin(a))
+                size = (2.6 - t * 0.35) * (1.0 if near else 0.75)
+                p.setPen(Qt.NoPen)
+                p.setBrush(alpha(theme.GOLD if k == 1 else theme.ICE, (0.95 - t * 0.15) * (1.0 if near else 0.6)))
+                p.drawEllipse(pt, size, size)
+            p.restore()
+
+    def _emblem(self, p, c, core, spin, bright, gold) -> None:
+        """JARVIS's mark: a hexagonal aperture with three light spokes."""
+        p.save()
+        p.translate(c)
+        p.rotate(spin)
+        R = core * 0.42
+        hexagon = QPolygonF([QPointF(R * math.cos(math.radians(60 * i - 90)), R * math.sin(math.radians(60 * i - 90)))
+                             for i in range(6)])
+        p.setPen(QPen(alpha(theme.ELECTRIC, bright), max(1.4, core * 0.05), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(alpha(theme.ELECTRIC, 0.1 * bright))
+        p.drawPolygon(hexagon)
+        p.setPen(QPen(alpha(theme.GOLD if gold else theme.ICE, bright), max(1.2, core * 0.04), Qt.SolidLine, Qt.RoundCap))
+        for i in (0, 2, 4):
+            v = hexagon[i]
+            p.drawLine(QPointF(v.x() * 0.3, v.y() * 0.3), QPointF(v.x() * 0.72, v.y() * 0.72))
         p.setPen(Qt.NoPen)
-        p.setBrush(alpha(theme.DANGER, 0.7 + 0.3 * flash))
-        p.drawEllipse(QPointF(c.x(), c.y() + core * 0.3), core * 0.06, core * 0.06)
+        p.setBrush(alpha(theme.ICE, bright))
+        p.drawEllipse(QPointF(0, 0), core * 0.075, core * 0.075)
+        p.restore()
+
+    def _mic(self, p, c, core, now) -> None:
+        pulse = 0.8 + 0.2 * math.sin(now * math.tau * 1.3)
+        w, h = core * 0.32, core * 0.56
+        pen = QPen(alpha(theme.ICE, pulse), max(1.8, core * 0.07), Qt.SolidLine, Qt.RoundCap)
+        p.setPen(pen)
+        p.setBrush(alpha(theme.ELECTRIC, 0.25 * pulse))
+        p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - h * 0.7, w, h), w / 2, w / 2)
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(c.x() - w * 0.95, c.y() - h * 0.55, w * 1.9, h * 1.05), 200 * 16, 140 * 16)
+        p.drawLine(QPointF(c.x(), c.y() + h * 0.5), QPointF(c.x(), c.y() + h * 0.7))
+
+    def _warning(self, p, c, core, flash) -> None:
+        R = core * 0.48
+        tri = QPolygonF([QPointF(c.x(), c.y() - R), QPointF(c.x() + R * 0.92, c.y() + R * 0.62),
+                         QPointF(c.x() - R * 0.92, c.y() + R * 0.62)])
+        p.setPen(QPen(alpha(theme.EMBER, 0.75 + 0.25 * flash), max(1.6, core * 0.06), Qt.SolidLine, Qt.RoundCap,
+                      Qt.RoundJoin))
+        p.setBrush(alpha(theme.DANGER, 0.15))
+        p.drawPolygon(tri)
+        p.drawLine(QPointF(c.x(), c.y() - R * 0.42), QPointF(c.x(), c.y() + R * 0.12))
+        p.setPen(Qt.NoPen)
+        p.setBrush(alpha(theme.EMBER, 0.9))
+        p.drawEllipse(QPointF(c.x(), c.y() + R * 0.36), core * 0.045, core * 0.045)
