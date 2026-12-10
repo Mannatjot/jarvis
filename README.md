@@ -11,8 +11,9 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 2 | Settings, logging, Ollama client, `main.py check/chat` | Done |
 | 3 | Agent, tool registry, security layer, bridge to the PC helper, fast-path router | Done (2026-12-10) |
 | 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
-| 4 | Desktop automation | Next |
-| 5, 7–10 | Browser, n8n, memory, dashboard, hardening | |
+| 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
+| 5 | Browser automation | Next |
+| 7–10 | n8n, memory, dashboard, hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -57,6 +58,26 @@ Waiting for the wake word uses about 4–5 % of one CPU core and about 600 MB of
 - Yes/no questions (like power actions) can be answered by voice. Anything that needs MANUAL approval still needs a click on the dialog: voice cannot approve those.
 - Timers and reminders are spoken when they finish.
 - The old Chrome Jarvis also listens for "Jarvis". Close it while using this one, or both will answer.
+
+## Desktop
+
+Qwen can't see images, so JARVIS reads windows through Windows UI Automation: the title, the names of buttons, menus, tabs and list items, and the text. It clicks controls by name, not by screen position.
+
+Try: `what windows are open`, `what's on my screen`, `click the play button in spotify`, `double click photo.jpg`, `scroll down a lot`, `open C:\Users\Lenovo\Downloads`, `click at 500 300` (raw positions are your commands only).
+
+Safety, checked live on what a click would really hit:
+
+| What | Rule |
+|---|---|
+| JARVIS's own windows (its approval dialogs), sign-in and UAC prompts, Windows Security | Never clicked, scrolled or read |
+| Controls named Delete, Send, Buy, Pay, Install, Yes, OK, Allow, ... | Needs a click on the approval dialog |
+| Controls named Save, Close, Exit | Asks yes/no |
+| Clicking in a terminal, right-clicking on one (that pastes) | Needs a click on the approval dialog |
+| Double-clicking a file in File Explorer; opening a file by path | Asks yes/no |
+| Opening a program or script (.exe, .bat, .ps1, ...) | Needs a click on the approval dialog |
+| Typing into a named app | Only if that app is really in front afterwards; the text is then read back |
+
+**Emergency stop:** press **Ctrl+Alt+Q** in any app (change it under `[desktop]` in settings), or slam the mouse into a screen corner (PyAutoGUI's failsafe, which stays on).
 
 ## How a request is handled
 
@@ -109,6 +130,9 @@ security/                     validator, permission manager, GUI confirm dialog,
 tools/pc_helper.py            bridge to the PowerShell helper
 tools/applications.py         apps, music, volume, folders, websites, windows, keyboard, power
 tools/foreground.py           which window is in front (keystroke safety)
+tools/desktop.py              desktop tools and their live safety checks
+tools/desktop_backend.py      UI Automation (pywinauto) and mouse (PyAutoGUI) on one worker thread
+core/emergency_stop.py        the global stop hotkey
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
 voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
 voice/endpointing.py          when you start and stop talking

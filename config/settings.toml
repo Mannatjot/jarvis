@@ -24,6 +24,9 @@ port = 8765
 timeout = 20.0
 start_if_missing = true    # start the helper hidden if the old Jarvis isn't running
 
+[desktop]
+emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
+
 [voice]
 wake_model = "hey_jarvis_v0.1"   # say "Hey Jarvis"
 wake_threshold = 0.5             # wakes instantly at this score

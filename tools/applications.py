@@ -106,9 +106,24 @@ _POWER_TEXT = {"shutdown": "Shut down the PC (in 30 seconds)", "restart": "Resta
                "sleep": "Put the PC to sleep", "signout": "Sign out of Windows (unsaved work will be lost)"}
 
 
+def _squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def _is_window_of(w, *names: str | None) -> bool:
+    """Is window w the app called any of these names? (checked before typing into it)"""
+    title, proc = _squash(w.title), _squash(w.process)
+    for n in names:
+        q = _squash(n or "")
+        if len(q) >= 2 and (q == proc or q in title or (len(q) >= 3 and (q in proc or proc.startswith(q)))):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- tools
 
-def build_tools(helper: PcHelper) -> list[Tool]:
+def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
+    """verify_typed(window, text) -> True / False / None (can't tell) reads the window back after typing."""
     call = helper.call
 
     async def open_app(a: AppName) -> ToolResult:
@@ -235,6 +250,7 @@ def build_tools(helper: PcHelper) -> list[Tool]:
         return None
 
     async def type_text(a: TypeArgs) -> ToolResult:
+        shown = None
         if a.window:
             shown = await bring_to_front(a.window)
             if not shown:
@@ -242,9 +258,17 @@ def build_tools(helper: PcHelper) -> list[Tool]:
         where = foreground()
         if a.window and is_terminal_window(where) and not is_terminal_name(a.window):
             return ToolResult(False, "A terminal is in front instead of the app you named, so I didn't type anything.")
+        if a.window and not _is_window_of(where, a.window, shown):
+            return ToolResult(False, f"{where.title or 'Another window'} is in front instead of {a.window}, "
+                                     "so I didn't type anything.")
         r = await call("type", {"text": a.text})
         into = f" into {a.window}" if a.window else ""
-        return ToolResult(bool(r.get("ok")), f"Typed it{into}." if r.get("ok") else "That's too long to type in one go.", r)
+        if not r.get("ok"):
+            return ToolResult(False, "That's too long to type in one go.", r)
+        seen = await verify_typed(a.window, a.text) if verify_typed else None
+        check = {True: " I can see it there.", False: " But I can't see it in the window, so please check.",
+                 None: ""}[seen]
+        return ToolResult(True, f"Typed it{into}.{check}", {**r, "verified": seen})
 
     async def keystroke_check(a) -> tuple[Risk, str] | None:
         target = getattr(a, "window", None)

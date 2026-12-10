@@ -37,7 +37,7 @@ class Plan:
 
 _WAKE = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?jarvis\b[\s,.:!-]*", re.I)
 _POLITE = re.compile(r"\b(?:please|can you|could you|would you|will you|kindly|for me|jarvis)\b", re.I)
-_SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and then\s+|\s+then\s+|\s+and\s+)\s*")
+_SPLIT = re.compile(r"\s*(?:,(?!\s*\d)\s*(?:and\s+)?(?:then\s+)?|\s+and then\s+|\s+then\s+|\s+and\s+)\s*")
 
 
 def normalize(text: str) -> str:
@@ -66,8 +66,57 @@ _KEY_SHORTCUTS = [
     (r"^undo( (that|it|this))?$", "control z"), (r"^redo( (that|it|this))?$", "control y"),
     (r"^save( (it|this|that|the file|the document))?$", "control s"), (r"^(open )?(a )?new tab$", "control t"),
     (r"^close (the |this )?tab$", "control w"), (r"^(refresh|reload)( (the |this )?page)?$", "f5"),
-    (r"^scroll down$", "page down"), (r"^scroll up$", "page up"),
 ]
+_CLICK = r"(click|left click|double ?-?click|right ?-?click|tap)"
+_SCROLL_AMOUNT = {"a lot": 8, "lots": 8, "way": 8, "more": 5, "a little": 1, "a bit": 1, "slightly": 1}
+
+
+def _click_mode(word: str) -> str:
+    return "double" if word.startswith("double") else "right" if word.startswith("right") else "left"
+
+
+def _desktop(s: str, original: str) -> Plan | None:
+    """Windows, screen reading, clicking, scrolling, the mouse and paths."""
+    m: re.Match | None
+    if re.fullmatch(r"(what|which) (windows|apps|programs) (are )?(open|running)( right now)?|"
+                    r"list (the |all |open )*(windows|apps)|show (me )?(the |all )?open windows", s):
+        return _one("list_windows")
+    if re.fullmatch(r"(what('s| is) on|read|describe|read out) (my |the |this )?(screen|window)( in front)?|"
+                    r"what('s| is) (on )?(my |the )?screen", s):
+        return _one("read_screen")
+    if (m := re.fullmatch(r"(?:read|describe|read out) (?:the |my )?(.+?) window", s)):
+        return _one("read_screen", window=m[1])
+
+    if (m := re.fullmatch(r"scroll (up|down)(?: (a lot|lots|way|more|a little|a bit|slightly|\d{1,2})(?: times)?)?"
+                          r"(?: (?:in|on) (?:the |my )?(.+?)(?: app| window)?)?", s)):
+        amount = _SCROLL_AMOUNT.get(m[2] or "", None) or (min(10, max(1, int(m[2]))) if (m[2] or "").isdigit() else 3)
+        args = {"direction": m[1], "amount": amount}
+        if m[3]:
+            args["window"] = m[3]
+        return _one("scroll", **args)
+
+    pos = r"(?:at |on |to )?(?:x )?(\d{1,5})(?:,| and| by| x)? ?(?:y )?(\d{1,5})"
+    if (m := re.fullmatch(rf"{_CLICK} {pos}", s)):
+        return _one("mouse", action={"left": "click"}.get(_click_mode(m[1]), _click_mode(m[1])),
+                    x=int(m[2]), y=int(m[3]))
+    if (m := re.fullmatch(rf"move (?:the )?(?:mouse|cursor|pointer) {pos}", s)):
+        return _one("mouse", action="move", x=int(m[1]), y=int(m[2]))
+    if (m := re.fullmatch(rf"{_CLICK}( (here|it|there|that))?", s)):
+        return _one("mouse", action={"left": "click"}.get(_click_mode(m[1]), _click_mode(m[1])))
+    if (m := re.fullmatch(rf"{_CLICK} (?:on )?(?:the )?(.+)", s)):
+        mode, rest = _click_mode(m[1]), m[2]
+        name_of = lambda t: re.sub(r" (button|tab|menu|link|icon|option)$", "", t).strip()
+        whole = Action("click_control", {"name": name_of(rest), "button": mode})
+        if (mm := re.fullmatch(r"(.+) (?:in|on) (?:the |my )?(.+?)(?: app| window)?", rest)) and \
+                len(mm[2].split()) <= 3:
+            # "click save in notepad"; if notepad isn't open, try "save in notepad" as one name
+            return _one("click_control", fallback=whole, name=name_of(mm[1]), window=mm[2], button=mode)
+        return Plan((whole,))
+
+    if (m := re.match(r"^(?:open|show|go to) ([a-z]:[\\/].*)$", s)):
+        raw = re.search(r"(?i)[a-z]:[\\/].*$", original)
+        return _one("open_path", path=(raw[0] if raw else m[1]).strip().strip("\"'"))
+    return None
 
 
 _TYPE_APPS = {"notepad", "word", "wordpad", "chrome", "edge", "brave", "whatsapp", "discord", "excel", "onenote",
@@ -192,6 +241,8 @@ def _clause(s: str, original: str) -> Plan | None:
     # screen, windows, keyboard
     if re.fullmatch(r"((take|grab|capture|get)( me)? (a |the )?(screen ?shot|screen capture)|screen ?shot)", s):
         return _one("screenshot")
+    if (desk := _desktop(s, original)):
+        return desk
     for pattern, keys in _KEY_SHORTCUTS:
         if re.fullmatch(pattern, s):
             return _one("press_keys", keys=keys)

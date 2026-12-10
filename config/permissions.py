@@ -51,6 +51,14 @@ TOOL_POLICY: dict[str, Policy] = {
     "list_timers":    Policy(Risk.SAFE, llm=True),
     "cancel_timers":  Policy(Risk.SAFE, llm=True),
 
+    # desktop (tools/desktop.py): each checks live what it would really hit and escalates;
+    # protected windows (JARVIS itself, sign-in, UAC, Windows Security) are FORBIDDEN
+    "list_windows":   Policy(Risk.SAFE, llm=True),
+    "read_screen":    Policy(Risk.SAFE, llm=True),
+    "click_control":  Policy(Risk.SAFE, llm=True),      # Delete/Send/Buy/Yes/OK... -> MANUAL; Save/Close -> CONFIRM
+    "scroll":         Policy(Risk.SAFE, llm=True),
+    "open_path":      Policy(Risk.SAFE, llm=True),      # a file -> CONFIRM; a program or script -> MANUAL
+
     # your own direct commands only: they act on whatever window is in front
     "window_control": Policy(Risk.SAFE, llm=False),     # minimise / maximise / restore
     "close_window":   Policy(Risk.SAFE, llm=False),     # can lose unsaved work in that window
@@ -61,4 +69,5 @@ TOOL_POLICY: dict[str, Policy] = {
     "lock_pc":        Policy(Risk.SAFE, llm=False),
     "power":          Policy(Risk.CONFIRM, llm=False),  # shutdown / restart / sleep / sign out
     "cancel_shutdown": Policy(Risk.SAFE, llm=False),
+    "mouse":          Policy(Risk.SAFE, llm=False),     # raw positions; right-click on a terminal -> MANUAL
 }

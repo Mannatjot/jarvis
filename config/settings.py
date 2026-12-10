@@ -85,6 +85,10 @@ class VoiceSettings(_Strict):
     output_device: str | int | None = None
 
 
+class DesktopSettings(_Strict):
+    emergency_hotkey: str = "ctrl+alt+q"     # stops whatever JARVIS is doing, from any app
+
+
 class Paths(_Strict):
     root: Path = ROOT
     data: Path = ROOT / "data"
@@ -98,6 +102,7 @@ class Settings(_Strict):
     agent: AgentSettings = AgentSettings()
     pc_helper: PcHelperSettings = PcHelperSettings()
     voice: VoiceSettings = VoiceSettings()
+    desktop: DesktopSettings = DesktopSettings()
     paths: Paths = Paths()
 
 

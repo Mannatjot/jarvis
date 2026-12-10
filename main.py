@@ -66,6 +66,24 @@ async def cmd_check(settings: Settings) -> int:
     return 0
 
 
+def start_emergency_stop(settings: Settings, jarvis: Orchestrator):
+    """Global hotkey that stops whatever JARVIS is doing, from any app."""
+    from core.emergency_stop import HotkeyListener
+    loop = asyncio.get_running_loop()
+    key = settings.desktop.emergency_hotkey
+    try:
+        listener = HotkeyListener(key, lambda: loop.call_soon_threadsafe(jarvis.emergency_stop))
+    except ValueError as e:
+        print(f"  (The emergency stop hotkey '{key}' is not valid: {e})")
+        return None
+    if listener.start():
+        print(f"Emergency stop: press {key.upper()} in any app, or slam the mouse into a screen corner.")
+        return listener
+    print(f"  (Couldn't register the emergency stop hotkey {key.upper()}: another app uses it. "
+          "Pick another in config/local_settings.toml, [desktop] emergency_hotkey.)")
+    return None
+
+
 async def cmd_chat(settings: Settings) -> int:
     name = settings.assistant.name
     health_client = OllamaClient(settings.ollama)
@@ -78,11 +96,13 @@ async def cmd_chat(settings: Settings) -> int:
     jarvis = Orchestrator(settings, TerminalApprover(), notify=lambda msg: print(f"\n[{name}] {msg}"),
                           on_event=show_event)
     print(f"{name} (local, {settings.ollama.model}). Type a command or question; 'exit' quits, "
-          "Ctrl+C stops the current request.\n")
+          "Ctrl+C stops the current request.")
+    stopper = start_emergency_stop(settings, jarvis)
+    print()
     try:
         while True:
             try:
-                text = (await asyncio.to_thread(input, "You: ")).strip()
+                text = (await asyncio.to_thread(input, "You: ")).strip().lstrip("﻿")
             except EOFError:
                 break
             if not text:
@@ -97,6 +117,8 @@ async def cmd_chat(settings: Settings) -> int:
                 continue
             print(f"{name}: {reply.text}  ({reply.via}, {reply.seconds:.1f}s)")
     finally:
+        if stopper:
+            stopper.stop()
         await jarvis.aclose()
     return 0
 
@@ -155,12 +177,15 @@ async def cmd_voice(settings: Settings) -> int:
         except OllamaError as e:
             print(f"  ({e.user_message} Simple commands still work.)")
     warm = asyncio.create_task(warm_llm())
+    stopper = None
 
     try:
         async with Microphone(vs.input_device) as mic:
             assistant = VoiceAssistant(vs, mic, Speaker(vs.output_device), Speaker(vs.output_device),
                                        wake, vad, stt, tts, handle, on_state=on_state)
             approver.assistant = holder["assistant"] = assistant
+            jarvis.stop_hooks.append(assistant.speaker.stop)
+            stopper = start_emergency_stop(settings, jarvis)
             print("Ready. Say \"Hey Jarvis\", then your command. Press Ctrl+C to quit.\n")
             await assistant.run()
     except Exception as e:
@@ -171,6 +196,8 @@ async def cmd_voice(settings: Settings) -> int:
         raise
     finally:
         warm.cancel()
+        if stopper:
+            stopper.stop()
         await jarvis.aclose()
     return 0
 
