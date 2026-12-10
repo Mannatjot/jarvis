@@ -52,6 +52,12 @@ phone = false                    # true = notifications to your phone via the fr
 mail_alerts = true               # new important Gmail is announced (after connecting Google, see README)
 event_reminder_minutes = 10      # warn this long before calendar events; 0 = off
 
+[ui]                             # the floating orb (main.py background)
+hide_after = 10                  # seconds idle before the orb fades out
+summon_hotkey = "ctrl+alt+j"     # "" = no hotkey
+speak_typed_replies = false      # typed commands get a written answer only
+avatar_size = 96
+
 [memory]
 enabled = true
 file = ""                        # "" = data/memory.db: everything JARVIS remembers, one local SQLite file
@@ -63,6 +69,7 @@ emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
 
 [voice]
 wake_model = "hey_jarvis_v0.1"   # say "Hey Jarvis"
+wake_enabled = true              # false: summon with the tray icon or the hotkey instead
 wake_threshold = 0.5             # wakes instantly at this score
 wake_confirm = 0.3               # from here up to wake_threshold, Whisper checks it really heard "Jarvis" (0 = off)
 whisper_model = "small"          # "base" is about 3x faster, a little less accurate

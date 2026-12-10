@@ -68,6 +68,7 @@ class PcHelperSettings(_Strict):
 
 class VoiceSettings(_Strict):
     wake_model: str = "hey_jarvis_v0.1"            # file in models/openwakeword (.onnx)
+    wake_enabled: bool = True                      # off: summon with the tray icon or the hotkey instead
     wake_threshold: float = Field(0.5, gt=0, lt=1)
     wake_confirm: float = Field(0.3, ge=0, lt=1)   # scores from here up to wake_threshold: Whisper checks (0 = off)
     wake_threshold_busy: float = Field(0.5, gt=0, lt=1)  # to interrupt while JARVIS talks or thinks
@@ -162,6 +163,14 @@ class BrowserSettings(_Strict):
         return Path(self.downloads_dir).expanduser()
 
 
+class UiSettings(_Strict):
+    """The floating orb (main.py background)."""
+    hide_after: float = Field(10, ge=2)            # seconds idle before the orb fades out
+    summon_hotkey: str = "ctrl+alt+j"              # "" = none
+    speak_typed_replies: bool = False              # typed commands get a written answer only
+    avatar_size: int = Field(96, ge=48, le=240)
+
+
 class MemorySettings(_Strict):
     enabled: bool = True
     file: str = ""                           # "" = memory.db in the data folder; never leaves this PC
@@ -193,6 +202,7 @@ class Settings(_Strict):
     search: SearchSettings = SearchSettings()
     n8n: N8nSettings = N8nSettings()
     memory: MemorySettings = MemorySettings()
+    ui: UiSettings = UiSettings()
     paths: Paths = Paths()
 
 
