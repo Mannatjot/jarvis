@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -50,7 +51,7 @@ class AssistantSettings(_Strict):
 
 
 class AgentSettings(_Strict):
-    max_rounds: int = Field(3, ge=1, le=6)        # model calls per request
+    max_rounds: int = Field(4, ge=1, le=6)        # model calls per request
     history_turns: int = Field(10, ge=1, le=50)   # past exchanges kept in context
 
 
@@ -89,6 +90,24 @@ class DesktopSettings(_Strict):
     emergency_hotkey: str = "ctrl+alt+q"     # stops whatever JARVIS is doing, from any app
 
 
+class BrowserSettings(_Strict):
+    browser: Literal["brave", "chrome", "edge", "chromium"] = "brave"   # falls back to Chrome if not installed
+    executable: str = ""                     # full path to the browser, if it isn't found automatically
+    show_window: bool = True                 # see what JARVIS does in its browser
+    profile_dir: str = "data/browser-profile"   # relative to the project folder; NOT your Chrome profile
+    downloads_dir: str = "~/Downloads/JARVIS"
+    max_read_chars: int = Field(2500, ge=500, le=20000)   # page text given to the model at once
+    nav_timeout: float = Field(25.0, gt=0)
+    allow_local_pages: bool = False          # let the AI open localhost / home-network pages (tests only)
+
+    def profile_path(self, root: Path) -> Path:
+        p = Path(self.profile_dir).expanduser()
+        return p if p.is_absolute() else root / p
+
+    def downloads_path(self) -> Path:
+        return Path(self.downloads_dir).expanduser()
+
+
 class Paths(_Strict):
     root: Path = ROOT
     data: Path = ROOT / "data"
@@ -103,6 +122,7 @@ class Settings(_Strict):
     pc_helper: PcHelperSettings = PcHelperSettings()
     voice: VoiceSettings = VoiceSettings()
     desktop: DesktopSettings = DesktopSettings()
+    browser: BrowserSettings = BrowserSettings()
     paths: Paths = Paths()
 
 

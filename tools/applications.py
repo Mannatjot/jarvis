@@ -317,9 +317,12 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
         Tool("mute", "Mute or unmute the speakers.", MuteArgs, mute),
         Tool("open_folder", "Open one of the user's folders in File Explorer.", FolderArgs, open_folder,
              lambda a: f"Open the {a.name} folder"),
-        Tool("open_website", "Open a web page in the user's browser. Only http or https addresses.", UrlArgs,
+        Tool("open_website", "Show a web page to the user in their own browser. You get nothing back from it; "
+             "to read a page yourself use browser_open.", UrlArgs,
              open_website, lambda a: f"Open {a.url}"),
-        Tool("web_search", "Open a search in the user's browser on Google, YouTube, Wikipedia or Amazon.",
+        Tool("web_search", "Show search results to the user in their own browser (Google, YouTube, Wikipedia, "
+             "Amazon), only when they ask to see them. You get no results back; to answer a question "
+             "use browser_search.",
              SearchArgs, web_search, lambda a: f"Search {a.site} for {a.query}"),
         Tool("switch_to", "Bring an app that is already open to the front.", AppName, switch_to),
         Tool("screenshot", "Take a screenshot and save it in Pictures\\Screenshots.", NoArgs, screenshot),

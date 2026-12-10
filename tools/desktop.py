@@ -160,7 +160,7 @@ def build_desktop_tools(desk: DesktopBackend) -> list[Tool]:
             return ToolResult(False, "I don't read that window.")
         s = await desk.describe(w)
         return ToolResult(True, say_state(s), {"title": w.title, "controls": [c.__dict__ for c in s.controls],
-                                               "text": s.text})
+                                               "text": s.text}, final=False)
 
     # ---------------- act
 

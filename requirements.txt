@@ -16,3 +16,4 @@ huggingface_hub>=0.25
 # Desktop automation
 pywinauto>=0.6.9
 pyautogui>=0.9.54
+playwright>=1.65   # drives your installed Brave or Chrome; no browser download needed

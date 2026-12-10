@@ -59,6 +59,18 @@ TOOL_POLICY: dict[str, Policy] = {
     "scroll":         Policy(Risk.SAFE, llm=True),
     "open_path":      Policy(Risk.SAFE, llm=True),      # a file -> CONFIRM; a program or script -> MANUAL
 
+    # JARVIS's own browser (tools/browser.py), separate profile; checked live on the real element:
+    # local/home-network pages and password/card fields FORBIDDEN; form submits, Buy/Send/Sign in... MANUAL
+    "browser_search":   Policy(Risk.SAFE, llm=True),
+    "browser_open":     Policy(Risk.SAFE, llm=True),
+    "browser_read":     Policy(Risk.SAFE, llm=True),
+    "browser_elements": Policy(Risk.SAFE, llm=True),
+    "browser_click":    Policy(Risk.SAFE, llm=True),
+    "browser_fill":     Policy(Risk.SAFE, llm=True),
+    "browser_back":     Policy(Risk.SAFE, llm=True),
+    "browser_tabs":     Policy(Risk.SAFE, llm=True),
+    "browser_download": Policy(Risk.MANUAL, llm=True),  # always a click on the dialog
+
     # your own direct commands only: they act on whatever window is in front
     "window_control": Policy(Risk.SAFE, llm=False),     # minimise / maximise / restore
     "close_window":   Policy(Risk.SAFE, llm=False),     # can lose unsaved work in that window

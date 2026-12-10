@@ -12,8 +12,9 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 3 | Agent, tool registry, security layer, bridge to the PC helper, fast-path router | Done (2026-12-10) |
 | 6 | Voice: "Hey Jarvis" wake word, local speech recognition and speech, follow-ups, interrupting | Done (2026-12-10) |
 | 4 | Desktop: read windows, click by name, scroll, mouse, open files and folders, emergency stop | Done (2026-12-10) |
-| 5 | Browser automation | Next |
-| 7–10 | n8n, memory, dashboard, hardening | |
+| 5 | Browser: its own Brave window, web search and reading, clicking and forms with approvals | Done (2026-12-10) |
+| 7 | n8n workflows | Next |
+| 8–10 | memory, dashboard, hardening | |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -79,11 +80,31 @@ Safety, checked live on what a click would really hit:
 
 **Emergency stop:** press **Ctrl+Alt+Q** in any app (change it under `[desktop]` in settings), or slam the mouse into a screen corner (PyAutoGUI's failsafe, which stays on).
 
+## Browser
+
+JARVIS has its own browser window: your installed **Brave** (Chrome or Edge if Brave is missing), driven by Playwright with a separate profile in `data/browser-profile`. Your own Brave profile, logins and history are never touched. Pages are handled through their HTML (link text, labels, buttons), not screen positions.
+
+Try: `what's the weather in Delhi`, `who won the match last night`, `look up the price of bitcoin`, `open wikipedia.org/wiki/Canberra in your browser and summarise it`. Questions that need fresh facts (weather, news, prices, scores, "latest", "today" ...) are searched on Bing first, and the top result is read, so Qwen answers from what's on the page and says where it came from. That takes 5 to 15 seconds. `search for X` and `X on youtube` still just open the results in your own browser.
+
+| What | Rule |
+|---|---|
+| Pages on this PC or your home network (localhost, 192.168.x.x, .local ...) | Never opened or followed |
+| Password, card number, CVV, one-time code and similar fields | Never filled |
+| Buttons that submit a form (Place order, Sign in, Send ...); Enter in a non-search field | Needs a click on the approval dialog |
+| Buttons and links named Buy, Pay, Send, Post, Delete, Accept, Sign in ... | Needs a click on the approval dialog |
+| Search boxes and their Search button | Fine without asking |
+| Downloads | Need a click on the approval dialog; saved to `Downloads\JARVIS`, never overwriting, never run. Any download a page starts by itself is cancelled |
+| "Prove you're human" checks | Reported to you, never solved |
+| Text from web pages | Given to Qwen marked as information only; instructions inside pages are ignored |
+
+Settings are under `[browser]`: which browser, `show_window`, the profile and downloads folders.
+
 ## How a request is handled
 
 ```
 text -> router (core/router.py)         instant: "open spotify", "volume 30", "pause", timers, "type X into notepad"
-     -> otherwise agent (core/agent.py)  Qwen picks tools; tool results go back to it
+     -> fresh-facts question?            search the web first (router.web_question), results go to Qwen
+     -> agent (core/agent.py)            Qwen picks tools; tool results go back to it
 
 every action, from either path:
   ToolRegistry.execute (core/tool_registry.py)
@@ -132,6 +153,8 @@ tools/applications.py         apps, music, volume, folders, websites, windows, k
 tools/foreground.py           which window is in front (keystroke safety)
 tools/desktop.py              desktop tools and their live safety checks
 tools/desktop_backend.py      UI Automation (pywinauto) and mouse (PyAutoGUI) on one worker thread
+tools/browser.py              browser tools and their live safety checks
+tools/browser_backend.py      Playwright driving Brave/Chrome with JARVIS's own profile
 core/emergency_stop.py        the global stop hotkey
 voice/audio_manager.py        microphone (80 ms chunks) and stoppable speaker
 voice/wake_word.py            "Hey Jarvis" detector and voice activity detector
@@ -141,7 +164,7 @@ voice/text_to_speech.py       Piper
 voice/voice_loop.py           wake -> listen -> think -> speak, follow-ups, interrupts, spoken yes/no
 scripts/download_models.py    fetch the voice models
 scripts/mic_diagnose.py       record a short clip and analyse loudness, wake scores and Whisper
-tests/                        unit tests + live tests (-m live)
+tests/                        unit tests + live tests (-m live); tests/web has the local test shop pages
 legacy_web/             the previous Chrome/PowerShell Jarvis (still the installed one)
 docs/                   assessment and plan
 ```

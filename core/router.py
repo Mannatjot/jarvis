@@ -52,6 +52,9 @@ _FOLDER = re.compile(r"^(?:my |the )?(desktop|documents?|downloads?|screenshots|
                      r"|^(?:my |the )?(music|videos?|pictures|photos)(?: folder)$|^[a-z] drive$")
 _APP_FIRST = {"spotify", "whatsapp", "netflix", "instagram", "discord", "telegram", "teams", "zoom", "steam",
               "chatgpt", "claude"}
+_WEB_QUESTION = re.compile(
+    r"(?:(?:on |in )?(?:the )?(?:web|internet|net)\b|online\b|it up\b|"
+    r"(?:what|who|whom|whose|when|where|why|how|which|is|are|was|were|does|do|did|can|will|should)\b)")
 _DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(/\S*)?$")
 
 _POWER = [
@@ -69,6 +72,34 @@ _KEY_SHORTCUTS = [
 ]
 _CLICK = r"(click|left click|double ?-?click|right ?-?click|tap)"
 _SCROLL_AMOUNT = {"a lot": 8, "lots": 8, "way": 8, "more": 5, "a little": 1, "a bit": 1, "slightly": 1}
+
+
+_FRESH = re.compile(
+    r"\b(weather|forecast|temperature|raining|snowing|humid(ity)?|news|headlines?|price|prices|cost of|stock|shares?|"
+    r"exchange rate|bitcoin|crypto|ethereum|score|scores|who won|who is winning|who's winning|won the|winner|"
+    r"results?|latest|right now|currently|current|today'?s?|tonight|tomorrow|yesterday|this (week|month|year|season)|"
+    r"last (night|week|month|year|season)|recent(ly)?|release date|come out|coming out|election|match|"
+    r"standings|traffic|20[2-3]\d)\b")
+_ASKING = re.compile(r"^(what|what's|whats|who|who's|whom|whose|when|where|why|how|which|is|are|was|were|does|do|did|"
+                     r"will|can|should|tell me|give me|check|find out|look up|search (the )?(web|internet|online) for|"
+                     r"look (it |this )?up)\b")
+_LOCAL_FACTS = re.compile(r"\b(time is it|the time|what time|date|day is it|what day|my (pc|computer|laptop|battery|"
+                          r"ram|cpu|disk|screen|files?|folder|volume)|volume|battery|timer|alarm|remind)\b")
+_LOOKUP_PREFIX = re.compile(r"^(?:look (?:it |this )?up|search (?:the )?(?:web|internet|online)(?: for)?|find out|"
+                            r"check|tell me|give me)(?: (?:on|in) (?:the )?(?:web|internet))?(?: online)?[\s:,-]*")
+
+
+def web_question(text: str) -> str | None:
+    """A question that needs fresh facts from the web (weather, news, prices, scores ...).
+    Returns the search to run first, so the small model answers from real results instead of
+    from memory. None for anything else."""
+    s = normalize(text)
+    if not s or _LOCAL_FACTS.search(s) or not _FRESH.search(s):
+        return None
+    if not (_ASKING.match(s) or text.strip().endswith("?")):
+        return None
+    q = _LOOKUP_PREFIX.sub("", s).strip(" :,-")
+    return q[:200] or None
 
 
 def _click_mode(word: str) -> str:
@@ -234,8 +265,11 @@ def _clause(s: str, original: str) -> Plan | None:
         q = re.sub(r"^(some|my|a few) ", "", q)
         return _one("play", query=q, kind=kind)
 
-    # web search
+    # web search: "search for X" opens results in your browser. A question ("look up who won ...",
+    # "search the web for what ...") goes to the AI, which searches in its own browser and answers.
     if (m := re.fullmatch(r"(?:search|look up|google)(?: for)? (.+?)(?: on (youtube|wikipedia|amazon|google))?", s)):
+        if not m[2] and _WEB_QUESTION.match(m[1]):
+            return None
         return _one("web_search", query=m[1], site=m[2] or "google")
 
     # screen, windows, keyboard

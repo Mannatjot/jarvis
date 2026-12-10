@@ -47,6 +47,7 @@ def test_normalize():
     ("play believer on youtube", [("web_search", {"query": "believer", "site": "youtube"})]),
     ("search for best laptops 2026", [("web_search", {"query": "best laptops 2026", "site": "google"})]),
     ("look up python on wikipedia", [("web_search", {"query": "python", "site": "wikipedia"})]),
+    ("search for how to tie a tie on youtube", [("web_search", {"query": "how to tie a tie", "site": "youtube"})]),
     ("set a timer for 5 minutes", [("set_timer", {"seconds": 300, "label": ""})]),
     ("remind me in 10 minutes to check the oven", [("set_timer", {"seconds": 600, "label": "check the oven"})]),
     ("remind me to stretch in an hour", [("set_timer", {"seconds": 3600, "label": "stretch"})]),
@@ -100,6 +101,10 @@ def test_one_name_with_and_goes_to_play():
     "tell me a joke",
     "how much ram do i have",
     "can you delete my downloads folder",
+    "look up on the web: what is the tallest building in the world?",   # questions: the AI searches, answers
+    "look up who won the champions league",
+    "search the web for the weather in delhi",
+    "look it up online",
     "",
 ])
 def test_left_to_the_ai(text):

@@ -1,0 +1,5 @@
+﻿<!doctype html>
+<html><head><title>Search results - JARVIS Test Shop</title></head>
+<body><main><h1>Search results</h1><p id="q"></p>
+<script>document.getElementById('q').textContent = 'You searched for: ' + new URLSearchParams(location.search).get('q');</script>
+</main></body></html>

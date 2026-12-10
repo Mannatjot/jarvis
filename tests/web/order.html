@@ -1,0 +1,14 @@
+﻿<!doctype html>
+<html><head><title>Order - JARVIS Test Shop</title></head>
+<body><main>
+  <h1>Your order</h1>
+  <form action="order-done.html" method="post">
+    <label>Your name <input name="fullname"></label>
+    <label>Card number <input name="cardnumber" autocomplete="cc-number"></label>
+    <label>Password <input type="password" name="pw"></label>
+    <label>Delivery note <textarea name="note"></textarea></label>
+    <button type="submit">Place order</button>
+  </form>
+  <button type="button" onclick="document.title='Basket emptied'">Empty basket</button>
+  <a href="index.html">Back to the shop</a>
+</main></body></html>

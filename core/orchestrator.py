@@ -16,12 +16,14 @@ from config.settings import Settings
 from core.agent import Agent, EventSink
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient
-from core.router import Router
+from core.router import Router, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
 from security.audit_logger import AuditLogger
 from security.permission_manager import Approver, PermissionManager
 from tools.applications import build_tools
+from tools.browser import build_browser_tools
+from tools.browser_backend import BrowserBackend
 from tools.desktop import build_desktop_tools
 from tools.desktop_backend import DesktopBackend
 from tools.pc_helper import PcHelper
@@ -39,7 +41,8 @@ class Reply:
 class Orchestrator:
     def __init__(self, settings: Settings, approver: Approver, *, notify=print,
                  on_event: EventSink | None = None, helper: PcHelper | None = None,
-                 llm: OllamaClient | None = None, desktop: DesktopBackend | None = None):
+                 llm: OllamaClient | None = None, desktop: DesktopBackend | None = None,
+                 browser: BrowserBackend | None = None):
         self.settings = settings
         self.audit = AuditLogger(settings.paths.data / "audit")
         self.registry = ToolRegistry(PermissionManager(approver), self.audit)
@@ -50,6 +53,12 @@ class Orchestrator:
         self.desktop = desktop or DesktopBackend()
         self.registry.register_all(build_tools(self.helper, verify_typed=self._verify_typed))
         self.registry.register_all(build_desktop_tools(self.desktop))
+        bs = settings.browser
+        self.browser = browser or BrowserBackend(           # Chrome starts on first use, not here
+            bs.profile_path(settings.paths.root), bs.downloads_path(), browser=bs.browser, executable=bs.executable,
+            headless=not bs.show_window, nav_timeout=bs.nav_timeout)
+        self.registry.register_all(build_browser_tools(self.browser, max_chars=bs.max_read_chars,
+                                                       allow_local=bs.allow_local_pages))
         self.registry.register_all(build_timer_tools(self.timers))
         self.llm = llm or OllamaClient(settings.ollama)
         self.router = Router(self.registry)
@@ -84,7 +93,8 @@ class Orchestrator:
         answer = await self.router.handle(text)
         if answer is not None:
             return "router", answer
-        return "agent", await self.agent.handle(text)
+        q = web_question(text)                 # fresh facts: search first, then the model answers from it
+        return "agent", await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
 
     def emergency_stop(self) -> None:
         """Stop everything now. Call on the event loop (from another thread: loop.call_soon_threadsafe)."""
@@ -117,5 +127,9 @@ class Orchestrator:
     async def aclose(self) -> None:
         self.timers.cancel_all()
         self.desktop.close()
+        try:
+            await self.browser.close()
+        except Exception:
+            log.debug("closing the browser failed", exc_info=True)
         await self.helper.aclose()
         await self.llm.aclose()

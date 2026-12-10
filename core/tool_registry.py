@@ -42,6 +42,7 @@ class ToolResult:
     ok: bool
     message: str                       # short, speakable; also what the model sees
     data: dict[str, Any] = field(default_factory=dict)
+    final: bool = True                 # False: information for the model to answer from, not to read out
 
 
 Handler = Callable[[Any], Awaitable[ToolResult]]

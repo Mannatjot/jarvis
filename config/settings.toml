@@ -15,7 +15,7 @@ allow_remote = false
 name = "JARVIS"
 
 [agent]
-max_rounds = 3          # AI model calls per request (tool call, then answer)
+max_rounds = 4          # AI model calls per request (e.g. search, open a page, then answer)
 history_turns = 10      # past exchanges the AI remembers in a conversation
 
 [pc_helper]
@@ -23,6 +23,14 @@ install_dir = "~/Jarvis"   # the installed old Jarvis; its helper does the Windo
 port = 8765
 timeout = 20.0
 start_if_missing = true    # start the helper hidden if the old Jarvis isn't running
+
+[browser]
+browser = "brave"                # brave, chrome, edge or chromium; its own separate profile, not yours
+executable = ""                  # full path to the browser if it isn't found automatically
+show_window = true               # see what JARVIS does in its browser
+profile_dir = "data/browser-profile"
+downloads_dir = "~/Downloads/JARVIS"
+max_read_chars = 2500            # page text given to the AI at once
 
 [desktop]
 emergency_hotkey = "ctrl+alt+q"  # stops whatever JARVIS is doing, from any app
