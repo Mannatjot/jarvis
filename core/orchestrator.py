@@ -189,7 +189,7 @@ class Orchestrator:
             return "agent", await self.agent.handle(text, mail)   # read it, then summarise with no tools on offer
         q = web_question(text)                 # fresh facts: search first, then the model answers from it
         answer = await self.agent.handle(text, ("browser_search", {"query": q, "read_top": True}) if q else None)
-        return "agent", self._honest_about_memory(answer)
+        return "agent", self._honest_about_actions(self._honest_about_memory(answer))
 
     _MEMORY_CLAIM = re.compile(r"\b(?:i'?ll|i will|i'?ve|i have|i'?m going to|i shall)\s+(?:now\s+|make sure to\s+|definitely\s+)?"
                                r"(?:remember|keep (?:that|this|it) in mind|save[ds]?|saved|note[ds]?|noted|store[ds]?|stored|"
@@ -204,6 +204,29 @@ class Orchestrator:
         kept = [x for x in re.split(r"(?<=[.!?])\s+", answer.strip()) if x and not self._MEMORY_CLAIM.search(x)]
         honest = " ".join(kept + ["That isn't in my memory yet: say “remember that …” if you want me to keep it."])
         self.agent.conversation.replace_last_answer(honest)
+        return honest
+
+    # "Setting the volume to 40%." / "I've opened Spotify" / "Okay, launching Steam now": a sentence that
+    # STARTS by reporting a PC action (after an optional "ok", "sure", "done" and "I've"/"I'm").
+    _ACTION_CLAIM = re.compile(
+        r"^(?:(?:ok(?:ay)?|sure|done|alright|all right|got it)\W+)*(?:i(?:'ve| have|'m| am|'ll| will)?\s+)?(?:now\s+|just\s+)?"
+        r"(?:set(?:ting)?|turn(?:ed|ing)|open(?:ed|ing)|launch(?:ed|ing)|clos(?:ed|ing)|play(?:ed|ing)|paus(?:ed|ing)|"
+        r"mut(?:ed|ing)|unmut(?:ed|ing)|lock(?:ed|ing)|start(?:ed|ing)|stopp(?:ed|ing)|skipp(?:ed|ing)|"
+        r"increas(?:ed|ing)|decreas(?:ed|ing)|rais(?:ed|ing)|lower(?:ed|ing)|switch(?:ed|ing)|minimi[sz](?:ed|ing)|"
+        r"maximi[sz](?:ed|ing)|creat(?:ed|ing)|add(?:ed|ing)|sen(?:t|ding)|delet(?:ed|ing)|mov(?:ed|ing)|"
+        r"click(?:ed|ing)|typ(?:ed|ing)|press(?:ed|ing)|shut(?:ting)? down|restart(?:ed|ing))\b(?!\s+hours)", re.I)
+
+    def _honest_about_actions(self, answer: str) -> str:
+        """The model said it did something on the PC but no tool ran (seen: "Setting the volume to 40%."
+        with 0 tool calls, while a game held the GPU). Never let that stand: say plainly nothing happened."""
+        if self._turn_tools:
+            return answer
+        sentences = [x for x in re.split(r"(?<=[.!?])\s+", answer.strip()) if x]
+        if not any(self._ACTION_CLAIM.search(x) for x in sentences):
+            return answer
+        honest = "Sorry, I didn't actually do that: nothing ran on your PC. Please say it again."
+        self.agent.conversation.replace_last_answer(honest)
+        log.warning("model claimed an action without a tool: %r", answer[:120])
         return honest
 
     def emergency_stop(self) -> None:

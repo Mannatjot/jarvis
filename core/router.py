@@ -565,7 +565,9 @@ def _clause(s: str, original: str) -> Plan | None:
         return _one("mute", muted=False)
     if re.fullmatch(r"mute( (the )?(sound|volume|audio|pc|computer|it))?", s):
         return _one("mute", muted=True)
-    if (m := re.search(r"(?:volume|sound)(?: level)? (?:to |at |on )?(\d{1,3})(?: ?%| percent)?$", s)) or \
+    # Whisper hears "percent" as "per cent", "present", "percentage", even "for you"
+    if (m := re.search(r"(?:volume|sound)(?: level)? (?:to |at |on )?(\d{1,3})"
+                       r"(?: ?%| percent| per cent| percentage| present| for you| for cent)?$", s)) or \
        (m := re.match(r"(?:set|turn|change|put) (?:the )?(?:volume|sound) (?:to |at )?(\d{1,3})", s)):
         return _one("set_volume", level=min(100, int(m[1])))
     if re.search(r"\b(max|maximum|full) volume\b|volume (to )?(the )?(max|maximum|full)\b", s):
