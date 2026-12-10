@@ -101,3 +101,28 @@ def test_the_prompt_start_stays_the_same_across_minutes(monkeypatch):
     a, b = c.messages(), c.messages()
     assert a[0] == b[0] and "Thursday 10 December 2026" in a[0]["content"]
     assert a[-2]["role"] == "system" and "Current local time" in a[-2]["content"] and a[-1]["role"] == "user"
+
+
+
+async def test_when_the_user_says_no_the_agent_says_so_and_stops(tmp_path):
+    from core.tool_registry import Tool, ToolRegistry, ToolResult
+    from integrations.n8n import RunArgs
+    from security.audit_logger import AuditLogger
+    from security.permission_manager import PermissionManager
+    from tests.fakes import FakeApprover
+    ran = []
+
+    async def draft(a):
+        ran.append(a)
+        return ToolResult(True, "Saved.")
+    reg = ToolRegistry(PermissionManager(FakeApprover(say_yes=False)), AuditLogger(tmp_path))
+    reg.register(Tool("run_workflow", "x", RunArgs, draft, precheck=None))
+    from config.permissions import Risk
+    async def confirm(a):
+        return Risk.CONFIRM, ""
+    reg._tools["run_workflow"] = Tool("run_workflow", "x", RunArgs, draft, precheck=confirm)
+    llm = FakeLLM(tool_reply(("run_workflow", {"name": "mail_draft", "inputs": {"body": "hi"}})),
+                  text_reply("The workflow doesn't exist."))
+    agent = Agent(llm, reg, Conversation())
+    answer = await agent.handle("draft an email saying hi")
+    assert answer == "You said no, so I didn't do it." and ran == [] and len(llm.requests) == 1

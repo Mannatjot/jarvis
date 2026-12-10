@@ -185,6 +185,8 @@ The sign-in asks Google for only three permissions: read mail, manage drafts, an
 
 While the app is in **Testing** (step 3), Google ends the sign-in after 7 days, and JARVIS will say so: click **Connect my account** again. To stop that, open **Audience** and click **Publish app**. It stays unverified, and that's fine for your own use.
 
+The AI sees each workflow as a tool of its own (`text_stats`, `calendar_add` ...). Those calls run as `run_workflow`, through the same checks and approvals. When you answer no to an approval, JARVIS says so and stops.
+
 Only workflows listed in `integrations/workflows/catalog.toml` can be run, each with its own inputs and risk level (`safe`, `confirm` = yes/no, `manual` = approval dialog). Notifications from n8n are shown or spoken, never run as commands. `main.py check` also checks n8n.
 
 ## How a request is handled

@@ -71,7 +71,7 @@ class PermissionManager:
             return Decision(True, risk, "auto")
         if risk is Risk.CONFIRM:
             ok = await self.approver.confirm(f"{summary}?")
-            return Decision(ok, risk, "confirmed" if ok else "declined", "" if ok else "The user said no.")
+            return Decision(ok, risk, "confirmed" if ok else "declined", "" if ok else "You said no, so I didn't do it.")
         # MANUAL: a click on a visible dialog, nothing else
         text = f"JARVIS wants to:\n\n{summary}\n\n{reason}\n\nAllow this?".replace("\n\n\n", "\n\n")
         ok = await self.approver.confirm_gui("JARVIS needs your approval", text)

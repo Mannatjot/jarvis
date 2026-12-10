@@ -20,7 +20,7 @@ from core.router import Router, info_request, mail_summary_request, web_question
 from core.timers import TimerService, build_timer_tools
 from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer
-from integrations.n8n import N8nClient, build_n8n_tools, load_catalog, load_token
+from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, load_catalog, load_token
 from security.audit_logger import AuditLogger
 from security.permission_manager import Approver, PermissionManager
 from tools.applications import build_tools
@@ -72,7 +72,9 @@ class Orchestrator:
         self.inbox: InboxServer | None = None
         if ns.enabled:
             self.n8n = N8nClient(ns.url, self.n8n_token, timeout=ns.timeout)
-            self.registry.register_all(build_n8n_tools(self.n8n, load_catalog()))
+            catalog = load_catalog()
+            self.registry.register_all(build_n8n_tools(self.n8n, catalog))
+            add_workflow_aliases(self.registry, catalog)
         self.llm = llm or OllamaClient(settings.ollama)
         self.router = Router(self.registry)
         self.agent = Agent(self.llm, self.registry, Conversation(settings.agent.history_turns),

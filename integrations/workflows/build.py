@@ -596,7 +596,7 @@ if (problem) return [{ json: { ok: false, say: problem } }];
 const d = DateTime.fromISO($('Prepare jarvis-calendar').first().json.day, { zone: $now.zone });
 const events = (r.items || []).filter((e) => e.status !== 'cancelled');
 const when = dayName(d), When = when[0].toUpperCase() + when.slice(1);
-if (!events.length) return [{ json: { ok: true, events: [], say: `Nothing on your calendar ${/^\w+day$/.test(when) && when !== 'today' && when !== 'yesterday' ? 'on ' + when : when}.` } }];
+if (!events.length) return [{ json: { ok: true, events: [], say: `Nothing on your calendar ${['today', 'tomorrow', 'yesterday'].includes(when) ? when : 'on ' + when}.` } }];
 const say = `${When} you have ${events.length} event${events.length === 1 ? '' : 's'}: ` + events.map(eventLine).join('; ') + '.';
 return [{ json: { ok: true, events: events.map((e) => ({ title: e.summary, start: e.start, end: e.end, place: e.location })), say } }];""")
 

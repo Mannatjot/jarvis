@@ -57,6 +57,7 @@ CATALOG = {
 def make(tmp_path, token=TOKEN, approver=None):
     seen: list = []
     client = N8nClient("http://127.0.0.1:5678", token, transport=mock_n8n(seen))
+    client.retry_404_after = 0
     approver = approver or FakeApprover(say_yes=False, click_yes=False)
     reg = ToolRegistry(PermissionManager(approver), AuditLogger(tmp_path))
     reg.register_all(build_n8n_tools(client, CATALOG))
@@ -385,3 +386,32 @@ def test_approvals_show_what_goes_in():
     assert text == "Add Event (title: Dentist; date: friday; time: 5 pm)"
     assert load_catalog(CATALOG_FILE)["mail_draft"].risk == "confirm"
     assert load_catalog(CATALOG_FILE)["calendar_add"].risk == "confirm"
+
+
+
+@pytest.mark.anyio
+async def test_a_webhook_that_is_coming_back_gets_one_more_try():
+    """Right after setup republishes a workflow, n8n answers 404 for a moment."""
+    calls = []
+    def answer(req):
+        calls.append(1)
+        return httpx.Response(404 if len(calls) == 1 else 200, json={"ok": True, "say": "n8n is working."})
+    client = N8nClient("http://127.0.0.1:5678", TOKEN, transport=httpx.MockTransport(answer))
+    client.retry_404_after = 0
+    assert (await client.run(load_catalog(CATALOG_FILE)["ping"], {}))["say"] == "n8n is working." and len(calls) == 2
+
+
+@pytest.mark.anyio
+async def test_each_workflow_is_also_a_tool_that_runs_through_run_workflow(tmp_path):
+    from integrations.n8n import add_workflow_aliases
+    reg, seen, _ = make(tmp_path, approver=FakeApprover(say_yes=False, click_yes=False))
+    add_workflow_aliases(reg, CATALOG)
+    names = {t["function"]["name"] for t in reg.llm_schemas()}
+    assert {"ping", "text_stats", "send_email", "run_workflow"} <= names and "scheduled" not in names
+    schema = next(t for t in reg.llm_schemas() if t["function"]["name"] == "text_stats")["function"]["parameters"]
+    assert schema["required"] == ["text"] and "text" in schema["properties"]
+    r = await reg.execute("text_stats", {"text": "a b c"}, "llm")
+    assert r.ok and r.message == "That text has 3 words."
+    # the same approvals: send_email is "manual", and the dialog said no
+    r = await reg.execute("send_email", {"to": "x@y.z", "text": "hi"}, "llm")
+    assert not r.ok and "Not approved" in r.message

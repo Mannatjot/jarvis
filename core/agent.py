@@ -82,6 +82,12 @@ class Agent:
                     round_results.append(result)
                 results += round_results
 
+                if any(r.data.get("declined") for r in round_results):
+                    # the user said no: say so plainly and stop (left to itself, the model made up reasons)
+                    answer = next(r.message for r in round_results if r.data.get("declined"))
+                    conv.add({"role": "assistant", "content": answer})
+                    return answer
+
                 if all(r.ok and r.final for r in round_results) and not reply.content:
                     answer = self._summary(round_results)
                     conv.add({"role": "assistant", "content": answer})

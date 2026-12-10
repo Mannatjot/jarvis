@@ -14,6 +14,8 @@ Python stays the orchestrator: simple PC actions never go through n8n.
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 import logging
 import os
@@ -122,6 +124,7 @@ class N8nClient:
         self.url = url.rstrip("/")
         self.token = token
         self._http = httpx.AsyncClient(timeout=timeout, trust_env=False, transport=transport)
+        self.retry_404_after = 2.0
 
     async def healthy(self) -> bool:
         try:
@@ -133,13 +136,19 @@ class N8nClient:
     async def run(self, wf: Workflow, inputs: dict[str, str]) -> dict:
         if not self.token:
             raise N8nError("n8n isn't set up for JARVIS yet. Run scripts/setup_n8n.py once.")
-        try:
-            r = await self._http.post(f"{self.url}/webhook/{wf.path}", json=inputs,
-                                      headers={TOKEN_HEADER: self.token}, timeout=wf.timeout)
-        except httpx.ConnectError:
-            raise N8nError("n8n isn't running. Start Docker Desktop and the n8n container.") from None
-        except httpx.TimeoutException:
-            raise N8nError(f"The {wf.title} workflow took too long to answer.") from None
+        for attempt in (1, 2):
+            try:
+                r = await self._http.post(f"{self.url}/webhook/{wf.path}", json=inputs,
+                                          headers={TOKEN_HEADER: self.token}, timeout=wf.timeout)
+            except httpx.ConnectError:
+                raise N8nError("n8n isn't running. Start Docker Desktop and the n8n container.") from None
+            except httpx.TimeoutException:
+                raise N8nError(f"The {wf.title} workflow took too long to answer.") from None
+            if r.status_code != 404 or attempt == 2:
+                break
+            # just after setup_n8n.py republishes a workflow, or n8n restarts, its webhooks come back
+            # a moment later: a 404 then is usually gone in a second or two
+            await asyncio.sleep(self.retry_404_after)
         if r.status_code == 404:
             raise N8nError(f"The {wf.title} workflow isn't switched on in n8n. Run scripts/setup_n8n.py.")
         if r.status_code in (401, 403):
@@ -238,11 +247,23 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
         return f"{title}" + (f" ({shown})" if shown else "")
 
     # compact, the context window is small: name(input, optional?)
-    menu = "; ".join(f"{w.name}({', '.join([*w.inputs, *(k + '?' for k in w.optional)])})" for w in runnable.values())
     return [
         Tool("list_workflows", "List the n8n automation workflows you can run, with their inputs.", NoArgs,
              list_workflows, timeout=10),
-        Tool("run_workflow", "Run one of the user's n8n automations. Put every input inside `inputs`; ? marks "
-             f"optional ones. Workflows: {menu}. list_workflows explains each.", RunArgs,
+        Tool("run_workflow", "Run one of the user's n8n automations by name, with its inputs inside `inputs`. "
+             "Each automation is also offered as a tool of its own; calling that is the same.", RunArgs,
              run_workflow, describe_run, timeout=120, precheck=run_check),
     ]
+
+
+def add_workflow_aliases(registry, catalog: dict[str, Workflow]) -> None:
+    """Each runnable workflow is offered to the model as a tool of its own ("text_stats" with a `text`
+    field). qwen2.5 kept calling workflows by name, and Ollama drops calls to tools it wasn't given, so
+    nothing happened; this way those calls work. They run as run_workflow, through the same checks."""
+    for wf in catalog.values():
+        if not wf.runnable or wf.name in registry.names():
+            continue
+        props = {k: {"type": "string", "description": v} for k, v in {**wf.inputs, **wf.optional}.items()}
+        params = {"type": "object", "properties": props, "required": list(wf.inputs)}
+        registry.add_alias(wf.name, wf.description, params, "run_workflow",
+                           lambda args, n=wf.name: {"name": n, "inputs": {k: v for k, v in args.items() if v not in (None, "")}})

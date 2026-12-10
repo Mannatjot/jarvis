@@ -84,6 +84,19 @@ class ToolRegistry:
         self.audit = audit
         self.policy = TOOL_POLICY if policy is None else policy
         self._tools: dict[str, Tool] = {}
+        # Other names for a tool call, shown to the model as tools of their own: ("text_stats", {...}) runs
+        # as run_workflow(name="text_stats", inputs={...}). Everything still goes through execute() on
+        # the real tool: allowlist, validation, prechecks, approvals and the audit log.
+        self._aliases: dict[str, tuple[dict, str, Callable[[dict], dict]]] = {}
+
+    def add_alias(self, name: str, description: str, parameters: dict, target: str,
+                  to_args: Callable[[dict], dict]) -> None:
+        if name in self._tools or name in self._aliases:
+            raise ValueError(f"{name!r} is already a tool or alias.")
+        if target not in self._tools or not self.policy[target].llm:
+            raise ValueError(f"alias {name!r}: {target!r} isn't a registered tool the model may use.")
+        schema = {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+        self._aliases[name] = (schema, target, to_args)
 
     def register(self, tool: Tool) -> None:
         if tool.name not in self.policy:
@@ -109,10 +122,14 @@ class ToolRegistry:
                 "name": t.name, "description": t.description,
                 "parameters": _clean_schema(t.params.model_json_schema()),
             }})
+        out += [schema for schema, _, _ in self._aliases.values()]
         return out
 
     async def execute(self, name: str, raw_args: dict[str, Any] | None, source: Source,
                       parse_error: str | None = None) -> ToolResult:
+        if name in self._aliases and parse_error is None:
+            _, target, to_args = self._aliases[name]
+            return await self.execute(target, to_args(dict(raw_args or {})), source)
         tool = self._tools.get(name)
         if tool is None:
             self.audit.record("rejected", source=source, tool=name, args=raw_args, why="unknown tool")
@@ -140,7 +157,8 @@ class ToolRegistry:
         if not decision.allowed:
             self.audit.record("denied", source=source, tool=name, args=args.model_dump(),
                               risk=decision.risk.value, how=decision.how, why=decision.message)
-            return ToolResult(False, decision.message or "Not allowed.")
+            return ToolResult(False, decision.message or "Not allowed.",
+                              {"declined": decision.how in ("declined", "gui-declined")})
 
         try:
             result = await asyncio.wait_for(tool.handler(args), timeout=tool.timeout)

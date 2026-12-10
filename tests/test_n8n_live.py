@@ -144,7 +144,8 @@ async def test_qwen_uses_n8n(tmp_path, inbox):
     finally:
         await jarvis.aclose()
     assert "8 words" in r1.text and "2 sentences" in r1.text, (r1.text, tools_used)
-    assert any(t == "run_workflow" and a.get("name") in ("reminder", "JARVIS Reminder") for t, a in tools_used), tools_used
+    assert any(t == "reminder" or (t == "run_workflow" and a.get("name") in ("reminder", "JARVIS Reminder"))
+               for t, a in tools_used), tools_used          # by its own name, or through run_workflow
     assert await wait_for(inbox, 20), (r2.text, tools_used)
     assert "water" in inbox[0][0].lower()
 

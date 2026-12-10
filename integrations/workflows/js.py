@@ -220,7 +220,10 @@ function parseDay(s, future) {
   }
   let y, mo, day;
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [y, mo, day] = [+m[1], +m[2], +m[3]];
-  else if ((m = s.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?$/))) [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];   // day/month
+  else if ((m = s.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?$/))) {
+    [day, mo, y] = [+m[1], +m[2], m[3] ? +m[3] : 0];      // day/month, as in India ...
+    if (mo > 12 && day <= 12) [day, mo] = [mo, day];      // ... unless it can only be month/day (12/18)
+  }
   else if ((m = s.match(/^(\d{1,2}) ([a-z]{3})[a-z]*(?: (\d{4}))?$/))) [day, mo, y] = [+m[1], MONTHS.indexOf(m[2]) + 1, m[3] ? +m[3] : 0];
   else if ((m = s.match(/^([a-z]{3})[a-z]* (\d{1,2})(?: (\d{4}))?$/))) [mo, day, y] = [MONTHS.indexOf(m[1]) + 1, +m[2], m[3] ? +m[3] : 0];
   else return null;
