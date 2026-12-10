@@ -28,7 +28,7 @@ class HelperUnavailable(Exception):
 class PcHelper:
     def __init__(self, install_dir: Path, port: int = 8765, *, timeout: float = 20.0,
                  start_if_missing: bool = True, transport: httpx.AsyncBaseTransport | None = None,
-                 starter=None):
+                 starter=None, start_wait: float = 12.0):
         self.install_dir = install_dir
         self.port = port
         self.token_file = install_dir / f"token-{port}.txt"
@@ -37,9 +37,12 @@ class PcHelper:
         self._starter = starter or self._start_process
         self._token: str | None = None
         self._start_lock = asyncio.Lock()
-        # The helper only answers requests addressed to "localhost:<port>".
-        self._http = httpx.AsyncClient(base_url=f"http://localhost:{port}", timeout=timeout,
-                                       transport=transport, trust_env=False)
+        self.start_wait = start_wait
+        # The helper only answers requests addressed to "localhost:<port>", so that is the Host header.
+        # The connection goes to 127.0.0.1 itself: "localhost" tries IPv6 first, and on Windows each
+        # refused address costs ~2 s.
+        self._http = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=timeout,
+                                       headers={"Host": f"localhost:{port}"}, transport=transport, trust_env=False)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -53,7 +56,8 @@ class PcHelper:
     def _start_process(self) -> None:
         if not self.script.exists():
             raise HelperUnavailable(f"{self.script} not found")
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        # A hidden console, not DETACHED_PROCESS: PowerShell with no console at all exits at once, silently.
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
              "-File", str(self.script), "-Port", str(self.port), "-Background", "-NoBrowser"],
@@ -74,7 +78,9 @@ class PcHelper:
                 pass
             log.info("PC helper not running; starting it")
             self._starter()
-            for _ in range(40):                      # up to ~10 s for PowerShell to start
+            # By the clock, not by tries: on Windows a refused connection itself takes ~2 s.
+            deadline = asyncio.get_running_loop().time() + self.start_wait
+            while asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.25)
                 try:
                     self._token = self._read_token()
@@ -83,6 +89,15 @@ class PcHelper:
                 except httpx.TransportError:
                     continue
             raise HelperUnavailable("timed out waiting for the helper")
+
+    async def ensure_running(self) -> bool:
+        """Start the helper ahead of the first command (at JARVIS's start). Never raises."""
+        try:
+            await self._ensure_started()
+            return True
+        except (HelperUnavailable, httpx.HTTPError, OSError) as e:
+            log.warning("PC helper couldn't be started: %s", e)
+            return False
 
     async def call(self, action: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         body = body or {}

@@ -18,6 +18,9 @@ def wf(name, **inputs):
     ("how cold is it in leh", wf("weather", place="leh")),
     ("do I need an umbrella today", wf("weather")),
     ("what's the weather here", wf("weather")),
+    ("how was the weather?", wf("weather")),                       # what the user said (it went to a web search)
+    ("what will the weather be like tomorrow", wf("weather")),
+    ("how will the weather be in jaipur tomorrow", wf("weather", place="jaipur")),
     ("what's the bitcoin price", wf("crypto_price", coin="bitcoin")),
     ("how much is one ethereum worth in usd", wf("crypto_price", coin="ethereum", currency="usd")),
     ("price of solana", wf("crypto_price", coin="solana")),

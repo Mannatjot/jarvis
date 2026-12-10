@@ -147,8 +147,9 @@ def info_request(text: str) -> tuple[str, dict] | None:
     exchange rates, news, the briefing, the health check. Returns the run_workflow call."""
     s = normalize(text)
     s = re.sub(r"^(?:hey |ok |okay )+", "", s)
-    if (m := re.fullmatch(_ASK + r"(?:(?:what(?:'s| is)|how(?:'s| is)) )?(?:the |today's |tomorrow's )?(?:current )?"
-                          r"(?:weather|forecast|temperature|temp)(?: like| forecast| report| outside)?" + _WHEN +
+    if (m := re.fullmatch(_ASK + r"(?:(?:what(?:'s| is| was| will)|how(?:'s| is| was| will)) )?"
+                          r"(?:the |today's |tomorrow's )?(?:current )?"
+                          r"(?:weather|forecast|temperature|temp)(?: be)?(?: like| forecast| report| outside)?" + _WHEN +
                           _PLACE + _WHEN, s)) \
             or (m := re.fullmatch(r"(?:will|is) it (?:going to )?(?:rain|snow|be (?:hot|cold|sunny|cloudy|windy|"
                                   r"humid|raining))" + _WHEN + _PLACE + _WHEN, s)) \

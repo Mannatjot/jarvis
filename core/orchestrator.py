@@ -73,6 +73,7 @@ class Orchestrator:
         self.n8n_token = load_token(ns.token_path(settings.paths.root)) if ns.enabled else None
         self.n8n: N8nClient | None = None
         self.inbox: InboxServer | None = None
+        self._helper_start: asyncio.Future | None = None
         if ns.enabled:
             self.n8n = N8nClient(ns.url, self.n8n_token, timeout=ns.timeout)
             catalog = load_catalog()
@@ -100,7 +101,11 @@ class Orchestrator:
         self.stop_hooks: list = []          # e.g. stop speaking
 
     async def start_services(self) -> None:
-        """Background services for the chat and voice modes: the inbox n8n sends notifications to."""
+        """Background services for the chat and voice modes: the PC helper (started now, so the first
+        "open notepad" doesn't wait for PowerShell), and the inbox n8n sends notifications to."""
+        ensure = getattr(self.helper, "ensure_running", None)
+        if ensure is not None and self._helper_start is None:
+            self._helper_start = asyncio.ensure_future(ensure())     # kept: asyncio holds tasks weakly
         if self.n8n is None or not self.n8n_token or self.inbox is not None:
             return
         inbox = InboxServer(self.settings.n8n.inbox_port, self.n8n_token, self._on_notification)
@@ -231,6 +236,8 @@ class Orchestrator:
 
     async def aclose(self) -> None:
         self.timers.cancel_all()
+        if self._helper_start is not None and not self._helper_start.done():
+            self._helper_start.cancel()
         self.desktop.close()
         try:
             await self.browser.close()

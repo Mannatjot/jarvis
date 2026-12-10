@@ -25,6 +25,63 @@ async def test_sends_token_and_localhost_host(tmp_path):
     await helper.aclose()
 
 
+async def test_connects_to_127_0_0_1_directly(tmp_path):
+    """'localhost' tries IPv6 first: a refused connection then took 4 s instead of 2."""
+    urls = []
+    def h(req):
+        urls.append(req.url.host)
+        return httpx.Response(200, json={"ok": True})
+    helper = PcHelper(tmp_path, transport=httpx.MockTransport(h))
+    await helper.call("ping")
+    assert urls == ["127.0.0.1"]
+    await helper.aclose()
+
+
+def test_helper_is_started_with_a_hidden_console_not_detached(tmp_path, monkeypatch):
+    """A DETACHED_PROCESS PowerShell has no console and exits at once without a word."""
+    import subprocess
+    import tools.pc_helper as mod
+    (tmp_path / "jarvis-helper.ps1").write_text("", encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda args, **k: seen.update(k, args=args))
+    PcHelper(tmp_path)._start_process()
+    flags = seen["creationflags"]
+    assert flags & subprocess.CREATE_NO_WINDOW and not flags & subprocess.DETACHED_PROCESS
+    assert "-Background" in seen["args"]
+
+
+async def test_waiting_for_the_helper_is_limited_in_time_not_tries(tmp_path):
+    """On Windows each refused connection takes ~2 s, so 40 tries meant ~100 s, not the intended 10."""
+    import time
+    async def h(req):
+        await asyncio.sleep(0.3)                          # a slow refusal, like Windows
+        raise httpx.ConnectError("refused", request=req)
+    helper = PcHelper(tmp_path, transport=httpx.MockTransport(h), starter=lambda: None, start_wait=1.0)
+    t = time.monotonic()
+    with pytest.raises(HelperUnavailable):
+        await helper.call("ping")
+    assert time.monotonic() - t < 3
+    await helper.aclose()
+
+
+async def test_ensure_running_starts_it_without_raising(tmp_path):
+    state = {"up": False, "starts": 0}
+    def h(req):
+        if not state["up"]:
+            raise httpx.ConnectError("refused", request=req)
+        return httpx.Response(200, json={"ok": True})
+    def starter():
+        state["starts"] += 1
+        state["up"] = True
+    helper = PcHelper(tmp_path, transport=httpx.MockTransport(h), starter=starter)
+    assert await helper.ensure_running() is True and state["starts"] == 1
+    broken = PcHelper(tmp_path, transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("x", request=r))),
+                      starter=lambda: None, start_wait=0.3)
+    assert await broken.ensure_running() is False         # logged, never raised
+    await helper.aclose()
+    await broken.aclose()
+
+
 async def test_rereads_token_after_403(tmp_path):
     tok = tmp_path / "token-8765.txt"
     tok.write_text("old", encoding="utf-8")

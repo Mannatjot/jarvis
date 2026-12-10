@@ -228,6 +228,31 @@ def test_clean_text_strips_control_characters_and_clips():
 
 
 @pytest.mark.anyio
+async def test_start_services_starts_the_pc_helper_in_the_background(tmp_path):
+    """So the first "open notepad" doesn't wait for PowerShell to start."""
+    import asyncio
+    from config.settings import Settings
+    from core.orchestrator import Orchestrator
+    from tests.fakes import FakeHelper, FakeLLM
+
+    class Helper(FakeHelper):
+        ensured = 0
+
+        async def ensure_running(self):
+            Helper.ensured += 1
+            return True
+    s = Settings()
+    s = s.model_copy(update={"paths": s.paths.model_copy(update={"data": tmp_path})})
+    jarvis = Orchestrator(s, FakeApprover(), helper=Helper(), llm=FakeLLM())
+    await jarvis.start_services()
+    await asyncio.sleep(0.05)
+    try:
+        assert Helper.ensured == 1
+    finally:
+        await jarvis.aclose()
+
+
+@pytest.mark.anyio
 async def test_orchestrator_shows_notifications_but_never_runs_them(tmp_path):
     from config.settings import Settings
     from core.orchestrator import Orchestrator
