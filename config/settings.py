@@ -68,7 +68,8 @@ class PcHelperSettings(_Strict):
 class VoiceSettings(_Strict):
     wake_model: str = "hey_jarvis_v0.1"            # file in models/openwakeword (.onnx)
     wake_threshold: float = Field(0.5, gt=0, lt=1)
-    wake_threshold_busy: float = Field(0.7, gt=0, lt=1)  # stricter while JARVIS talks (its own voice)
+    wake_confirm: float = Field(0.3, ge=0, lt=1)   # scores from here up to wake_threshold: Whisper checks (0 = off)
+    wake_threshold_busy: float = Field(0.5, gt=0, lt=1)  # to interrupt while JARVIS talks or thinks
     whisper_model: str = "small"                   # "base" is ~3x faster, a bit less accurate
     whisper_language: str = "en"                   # "" = auto-detect (slower)
     whisper_threads: int = Field(4, ge=1, le=16)

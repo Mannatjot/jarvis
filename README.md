@@ -50,7 +50,9 @@ Everything runs on this PC, on the CPU, so the GPU stays free for Qwen.
 
 Waiting for the wake word uses about 4–5 % of one CPU core and about 600 MB of memory.
 
-- Say "Hey Jarvis", wait for the beep, then speak. After an answer it keeps listening for 5 seconds, so a follow-up needs no wake word. "Thanks" or "never mind" ends it.
+- If "Hey Jarvis" scores between `wake_confirm` (0.3) and `wake_threshold` (0.5), Whisper checks the last 2 seconds and wakes only if it heard "Jarvis". This catches accents the wake word model is unsure about without waking on "Hey Travis".
+- `main.py mic` shows your scores live; `scripts\mic_diagnose.py` records a 20-second clip and analyses it offline.
+- Say "Hey Jarvis", wait for the beep, then speak. Starting a command with "Jarvis" again is fine: it is ignored. After an answer it keeps listening for 5 seconds, so a follow-up needs no wake word. "Thanks" or "never mind" ends it.
 - Saying "Hey Jarvis" while it talks stops it; while it is thinking, it cancels that request.
 - Yes/no questions (like power actions) can be answered by voice. Anything that needs MANUAL approval still needs a click on the dialog: voice cannot approve those.
 - Timers and reminders are spoken when they finish.
@@ -114,6 +116,7 @@ voice/speech_to_text.py       faster-whisper, with a filter for invented words
 voice/text_to_speech.py       Piper
 voice/voice_loop.py           wake -> listen -> think -> speak, follow-ups, interrupts, spoken yes/no
 scripts/download_models.py    fetch the voice models
+scripts/mic_diagnose.py       record a short clip and analyse loudness, wake scores and Whisper
 tests/                        unit tests + live tests (-m live)
 legacy_web/             the previous Chrome/PowerShell Jarvis (still the installed one)
 docs/                   assessment and plan

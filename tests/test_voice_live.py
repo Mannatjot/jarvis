@@ -48,9 +48,15 @@ class AudioMic:
         self.audio = np.concatenate([lead, audio])
         self.pos = 0
         self.rng = rng
+        self.t0, self.n = None, 0
 
     async def read(self):
-        await asyncio.sleep(0)
+        # Like a real microphone: chunk n is not available before n x 80 ms; late readers get it from the buffer.
+        loop = asyncio.get_running_loop()
+        if self.t0 is None:
+            self.t0 = loop.time()
+        self.n += 1
+        await asyncio.sleep(max(0.0, self.t0 + self.n * 0.08 - loop.time()))
         if self.pos < len(self.audio):
             chunk = self.audio[self.pos:self.pos + 1280]
             self.pos += 1280
@@ -135,3 +141,18 @@ async def test_spoken_question_end_to_end_through_router_and_qwen(models):
         await jarvis.aclose()
     assert replies[0][1] == "router" and "volume is at" in replies[0][2].lower(), replies
     assert len(replies) == 2 and "canberra" in replies[1][2].lower(), replies
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phrase,expected", [("Hey Jarvis.", True), ("Hey Travis, how are you?", False),
+                                             ("Hey guys, welcome back.", False)])
+async def test_whisper_double_check_of_borderline_wake(models, phrase, expected):
+    from collections import deque
+    tts, stt = models
+    a = VoiceAssistant(S.voice, AudioMic(np.zeros(0, np.int16), lead_seconds=0), SilentSpeaker(), None,
+                       WakeWord(M / "openwakeword", S.voice.wake_model), VoiceActivity(M / "openwakeword"),
+                       stt, tts, lambda t: None)
+    audio = speech_16k(tts, phrase)
+    recent = deque((audio[i:i + 1280] for i in range(0, len(audio) - 1279, 1280)), maxlen=25)
+    a.cfg = S.voice.model_copy(update={"wake_threshold": 0.999})   # force the Whisper path
+    assert await a._maybe_wake(recent) is expected

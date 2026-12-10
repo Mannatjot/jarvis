@@ -26,7 +26,8 @@ start_if_missing = true    # start the helper hidden if the old Jarvis isn't run
 
 [voice]
 wake_model = "hey_jarvis_v0.1"   # say "Hey Jarvis"
-wake_threshold = 0.5             # lower = triggers more easily (and falsely)
+wake_threshold = 0.5             # wakes instantly at this score
+wake_confirm = 0.3               # from here up to wake_threshold, Whisper checks it really heard "Jarvis" (0 = off)
 whisper_model = "small"          # "base" is about 3x faster, a little less accurate
 whisper_language = "en"          # "" to auto-detect (e.g. Hindi), slower
 whisper_threads = 4

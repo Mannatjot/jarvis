@@ -19,9 +19,12 @@ import asyncio
 import contextlib
 import logging
 import re
+from collections import deque
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import Any
+
+import numpy as np
 
 from config.settings import VoiceSettings
 from core.router import normalize
@@ -45,6 +48,20 @@ _DISMISS = {"thanks", "thank you", "thanks a lot", "that's all", "that is all", 
             "ok thanks", "okay thanks", "that's it", "all good", "no", "nope"}
 _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|affirmative|go ahead|do it|please do|ok|okay|correct)\b")
 _NO = re.compile(r"\b(no|nope|nah|don't|do not|cancel|stop|never ?mind|negative|wait|not)\b")
+
+
+# How Whisper may spell "Jarvis" when it hears it.
+_JARVIS = re.compile(r"\b(jarvis|jarvi|jarvas|jarves|jervis|javis|jarviss|charvis|jarbis)\b")
+_RECENT_CHUNKS = 25       # 2 s of audio kept for the Whisper double-check
+_PEAK_CHUNKS = 4          # 0.32 s more listening before deciding
+
+
+_LEADING_WAKE = re.compile(r"^\W*(?:(?:hey|hi|hello|ok|okay|yo)\W+)?" + _JARVIS.pattern + r"\W*", re.IGNORECASE)
+
+
+def strip_wake_word(text: str) -> str:
+    """People repeat the wake word: "Jarvis, open Spotify" -> "open Spotify"; "Hey Jarvis." -> ""."""
+    return _LEADING_WAKE.sub("", text, count=1).strip()
 
 
 def yes_or_no(text: str) -> bool | None:
@@ -88,18 +105,43 @@ class VoiceAssistant:
     async def run(self, max_conversations: int | None = None) -> None:
         self._set(State.IDLE)
         self.wake.reset()
+        recent: deque[np.ndarray] = deque(maxlen=_RECENT_CHUNKS)
         while max_conversations is None or self.conversations < max_conversations:
             while not self._announcements.empty():
                 await self.say(self._announcements.get_nowait(), watch=True)
                 self._back_to_idle()
+                recent.clear()
             chunk = await self.mic.read()
+            recent.append(chunk)
+            score = self.wake.score(chunk)
+            if score < self.cfg.wake_threshold:
+                if not (self.cfg.wake_confirm and score >= self.cfg.wake_confirm):
+                    continue
+                if not await self._maybe_wake(recent):
+                    continue
+            self.conversations += 1
+            log.info("wake word (%.2f)", score)
+            recent.clear()
+            try:
+                await self.conversation()
+            finally:
+                self._back_to_idle()
+
+    async def _maybe_wake(self, recent: deque) -> bool:
+        """A score between wake_confirm and wake_threshold: maybe 'Hey Jarvis', maybe 'Hey Travis'.
+        Listen a moment longer (the score often keeps rising), then let Whisper decide."""
+        for _ in range(_PEAK_CHUNKS):
+            chunk = await self.mic.read()
+            recent.append(chunk)
             if self.wake.score(chunk) >= self.cfg.wake_threshold:
-                self.conversations += 1
-                log.info("wake word")
-                try:
-                    await self.conversation()
-                finally:
-                    self._back_to_idle()
+                return True
+        heard = await asyncio.to_thread(self.stt.transcribe, np.concatenate(recent))
+        ok = bool(_JARVIS.search(heard.text.lower()))
+        log.info("possible wake word; Whisper heard %r -> %s", heard.text, "wake" if ok else "ignore")
+        self.wake.reset()
+        if not ok:
+            recent.clear()
+        return ok
 
     # ------------------------------------------------------------------ steps
 
@@ -119,13 +161,18 @@ class VoiceAssistant:
                 retried = True
                 await self.say("Sorry, say that again?", watch=False)
                 continue
-            if is_dismissal(heard.text, after_interrupt):
-                if normalize(heard.text).startswith("thank"):
+            text = strip_wake_word(heard.text)
+            if not text:                                       # just "Jarvis": still listening
+                self._cue(LISTEN_TONE)
+                follow_up = False
+                continue
+            if is_dismissal(text, after_interrupt):
+                if normalize(text).startswith("thank"):
                     await self.say("You're welcome.", watch=False)
                 else:
                     self._cue(DONE_TONE)
                 return
-            reply, barged = await self._race(self.handle(heard.text), State.THINKING, heard.text)
+            reply, barged = await self._race(self.handle(text), State.THINKING, text)
             if barged:                                         # "Hey Jarvis" while thinking: cancelled
                 self._cue(LISTEN_TONE)
                 follow_up, after_interrupt, retried = False, True, False

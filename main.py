@@ -175,17 +175,17 @@ async def cmd_voice(settings: Settings) -> int:
     return 0
 
 
-async def cmd_mic(settings: Settings) -> int:
-    """10-second microphone check: a live level bar plus the wake word score."""
+async def cmd_mic(settings: Settings, seconds: int = 10) -> int:
+    """Microphone check: a live level bar plus the wake word score."""
     import numpy as np
     from voice.audio_manager import Microphone
     from voice.wake_word import WakeWord
 
     wake = WakeWord(settings.paths.models / "openwakeword", settings.voice.wake_model)
-    print("Talk normally for 10 seconds, and say \"Hey Jarvis\" once.\n")
+    print(f"Talk normally for {seconds} seconds, and say \"Hey Jarvis\" a couple of times.\n")
     peak_level, best, loop = 0.0, 0.0, asyncio.get_running_loop()
     async with Microphone(settings.voice.input_device) as mic:
-        end = loop.time() + 10
+        end = loop.time() + seconds
         while loop.time() < end:
             chunk = await mic.read()
             rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
@@ -193,15 +193,20 @@ async def cmd_mic(settings: Settings) -> int:
             score = wake.score(chunk)
             peak_level, best = max(peak_level, level), max(best, score)
             bar = "#" * int(level * 40)
-            mark = "  <- Hey Jarvis!" if score >= settings.voice.wake_threshold else ""
-            print(f"\r{bar:<40} {score:.2f}{mark:<18}", end="", flush=True)
+            mark = ("  <- Hey Jarvis!" if score >= settings.voice.wake_threshold
+                    else "  <- maybe: Whisper checks" if settings.voice.wake_confirm and score >= settings.voice.wake_confirm
+                    else "")
+            print(f"\r{bar:<40} {score:.2f}{mark:<28}", end="", flush=True)
     print("\n")
     if peak_level < 0.3:
         print("I heard almost nothing. Check that the right microphone is the default in Windows Sound settings, "
               "that it isn't muted (some laptops have a mic-mute key), and raise its input volume.")
-    elif best < settings.voice.wake_threshold:
+    elif best < (settings.voice.wake_confirm or settings.voice.wake_threshold):
         print(f"The microphone works, but \"Hey Jarvis\" only scored {best:.2f} (needs "
-              f"{settings.voice.wake_threshold}). Try a little louder or closer, or lower wake_threshold.")
+              f"{settings.voice.wake_confirm or settings.voice.wake_threshold}). Try a little louder or closer.")
+    elif best < settings.voice.wake_threshold:
+        print(f"Good: \"Hey Jarvis\" scored {best:.2f}. That is below the instant trigger "
+              f"({settings.voice.wake_threshold}), so Whisper double-checks it heard \"Jarvis\" first.")
     else:
         print(f"All good: the microphone works and \"Hey Jarvis\" scored {best:.2f}.")
     return 0
@@ -221,6 +226,7 @@ def cmd_audit(settings: Settings) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="JARVIS local assistant")
     parser.add_argument("command", choices=["check", "chat", "voice", "mic", "audit"], nargs="?", default="check")
+    parser.add_argument("--seconds", type=int, default=10, help="how long the mic check runs")
     args = parser.parse_args(argv)
 
     try:
@@ -233,7 +239,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "audit":
         return cmd_audit(settings)
-    run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice, "mic": cmd_mic}[args.command]
+    if args.command == "mic":
+        return asyncio.run(cmd_mic(settings, args.seconds))
+    run = {"check": cmd_check, "chat": cmd_chat, "voice": cmd_voice}[args.command]
     try:
         return asyncio.run(run(settings))
     except KeyboardInterrupt:

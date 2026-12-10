@@ -1,7 +1,7 @@
 """Voice loop logic with scripted fakes: no microphone, speakers or models needed.
 
 Fake audio chunks carry a code in their first sample:
-  0 = silence, 1 = "Hey Jarvis", 2 = speech
+  0 = silence, 1 = "Hey Jarvis", 2 = speech, 3 = a borderline wake score (0.4)
 """
 
 import asyncio
@@ -14,9 +14,9 @@ from voice.audio_manager import tone
 from voice.endpointing import Endpointer
 from voice.speech_to_text import Transcript
 from voice.text_to_speech import speakable
-from voice.voice_loop import State, VoiceApprover, VoiceAssistant, is_dismissal, yes_or_no
+from voice.voice_loop import State, VoiceApprover, VoiceAssistant, is_dismissal, strip_wake_word, yes_or_no
 
-SIL, WAKE, SPEECH = 0, 1, 2
+SIL, WAKE, SPEECH, MAYBE = 0, 1, 2, 3
 
 
 def ch(code: int) -> np.ndarray:
@@ -100,7 +100,7 @@ class FakeWake:
         self.resets = 0
 
     def score(self, chunk):
-        return 1.0 if chunk[0] == WAKE else 0.0
+        return {WAKE: 1.0, MAYBE: 0.4}.get(int(chunk[0]), 0.0)
 
     def reset(self):
         self.resets += 1
@@ -290,3 +290,56 @@ async def test_voice_confirm(answers, expected):
 async def test_voice_confirm_silence_means_no():
     a, _, _ = make([SIL] * 200, FakeSTT(), None)
     assert await VoiceApprover(a).confirm("Restart?") is False
+
+
+# ---------------------------------------------------------------- borderline wake word
+
+@pytest.mark.anyio
+async def test_borderline_wake_confirmed_by_whisper():
+    seen = []
+    async def handle(text):
+        seen.append(text)
+        return "ok"
+    a, _, _ = make([SIL, MAYBE] + [SIL] * 6 + words() + [SIL] * 20, FakeSTT("Hey Jarvis.", "open notepad"), handle)
+    await run_one(a)
+    assert seen == ["open notepad"]
+
+
+@pytest.mark.anyio
+async def test_borderline_wake_rejected_when_whisper_hears_something_else():
+    async def handle(text):
+        raise AssertionError("should not wake")
+    stt = FakeSTT("Hey Travis, how are you?")
+    a, _, _ = make([SIL, MAYBE] + [SIL] * 40, stt, handle)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(a.run(max_conversations=1), 0.5)
+    assert a.conversations == 0 and stt.texts == []        # Whisper was asked once
+
+
+@pytest.mark.anyio
+async def test_borderline_then_strong_score_wakes_without_whisper():
+    async def handle(text):
+        return "ok"
+    stt = FakeSTT("open steam")                              # only the command gets transcribed
+    a, _, _ = make([SIL, MAYBE, WAKE] + words() + [SIL] * 20, stt, handle)
+    await run_one(a)
+    assert stt.texts == []
+
+@pytest.mark.parametrize("text,expected", [
+    ("Jarvis, how is the weather in Punjab?", "how is the weather in Punjab?"),
+    ("Hey Jarvis. Open Spotify.", "Open Spotify."), ("Jarvis.", ""), ("Hey, Jarvis!", ""),
+    ("open jarvis folder", "open jarvis folder"), ("Hey there", "Hey there"),
+])
+def test_strip_wake_word(text, expected):
+    assert strip_wake_word(text) == expected
+
+
+@pytest.mark.anyio
+async def test_repeating_the_wake_word_just_keeps_listening():
+    seen = []
+    async def handle(text):
+        seen.append(text)
+        return "ok"
+    a, tts, _ = make([WAKE] + words() + words() + [SIL] * 20, FakeSTT("Jarvis.", "Jarvis, open notepad"), handle)
+    await run_one(a)
+    assert seen == ["open notepad"] and tts.said == ["ok"]
