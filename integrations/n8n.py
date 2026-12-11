@@ -80,6 +80,8 @@ class Workflow:
     timeout: float = 30.0
     enabled_by: str = ""           # scheduled ones: the [n8n] setting that switches them on
     untrusted: bool = False        # returns outside text (an email): the model gets no tools after it
+    outside: bool = False          # returns others' words (news, senders, subjects, events): the AI's
+                                   # actions after it ask first
 
     @property
     def runnable(self) -> bool:
@@ -237,7 +239,8 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
         if body.get("ok") is False:     # error: a data service failed, as opposed to a bad request
             return ToolResult(False, msg or f"The {wf.title} workflow reported a problem.",
                               {"workflow": wf.name, "unreachable": body.get("error") is True})
-        return ToolResult(True, msg or f"Ran {wf.title}.", {"workflow": wf.name, "result": body}, final=final)
+        return ToolResult(True, msg or f"Ran {wf.title}.", {"workflow": wf.name, "result": body,
+                                                            **({"outside": True} if wf.outside else {})}, final=final)
 
     def describe_run(a: RunArgs) -> str:
         """What the yes/no question and the audit log show: the workflow and exactly what goes into it."""

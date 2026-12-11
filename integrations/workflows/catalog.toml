@@ -40,6 +40,7 @@ file = "info.json"
 
 [[workflow]]
 name = "news"
+outside = true
 title = "JARVIS News"
 description = "Top news headlines, or the latest on a topic (Google News)."
 path = "jarvis-news"
@@ -48,6 +49,7 @@ file = "info.json"
 
 [[workflow]]
 name = "briefing"
+outside = true
 title = "JARVIS Briefing"
 description = "A short daily briefing: the date, home weather and top headlines."
 path = "jarvis-briefing"
@@ -173,6 +175,7 @@ enabled_by = "briefing_time"
 
 [[workflow]]
 name = "mail_check"
+outside = true
 title = "JARVIS Mail Check"
 description = "How many unread emails are in the inbox, and who the newest are from, with subjects."
 path = "jarvis-mail-check"
@@ -199,6 +202,7 @@ file = "google.json"
 
 [[workflow]]
 name = "calendar"
+outside = true
 title = "JARVIS Calendar"
 description = "The events on the user's Google Calendar for a day."
 path = "jarvis-calendar"
@@ -207,6 +211,7 @@ file = "google.json"
 
 [[workflow]]
 name = "calendar_next"
+outside = true
 title = "JARVIS Next Event"
 description = "The next event on the user's Google Calendar."
 path = "jarvis-calendar-next"

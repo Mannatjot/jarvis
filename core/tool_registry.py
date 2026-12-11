@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from config.permissions import TOOL_POLICY, Policy, Risk
+from config.permissions import READS_ONLY, TOOL_POLICY, Policy, Risk
 from security.action_validator import validate
 from security.audit_logger import AuditLogger
 from security.permission_manager import PermissionManager, Source, stricter
@@ -130,10 +130,12 @@ class ToolRegistry:
         return out
 
     async def execute(self, name: str, raw_args: dict[str, Any] | None, source: Source,
-                      parse_error: str | None = None) -> ToolResult:
+                      parse_error: str | None = None, after_outside: bool = False) -> ToolResult:
+        """after_outside: the AI has read someone else's text this turn (a page, the screen, the news, mail,
+        the calendar), so whatever it picks now asks first, unless it only reads."""
         if name in self._aliases and parse_error is None:
             _, target, to_args = self._aliases[name]
-            return await self.execute(target, to_args(dict(raw_args or {})), source)
+            return await self.execute(target, to_args(dict(raw_args or {})), source, after_outside=after_outside)
         tool = self._tools.get(name)
         if tool is None:
             self.audit.record("rejected", source=source, tool=name, args=raw_args, why="unknown tool")
@@ -148,6 +150,10 @@ class ToolRegistry:
 
         policy = self.policy[name]
         escalate_to, reasons = verdict.escalate_to, [verdict.reason] if verdict.reason else []
+        if after_outside and source == "llm" and name not in READS_ONLY:
+            escalate_to = stricter(Risk.CONFIRM, escalate_to)
+            reasons.append("The AI chose this after reading outside text (a web page, the screen, news, mail "
+                           "or your calendar).")
         if tool.precheck:
             try:
                 extra = await asyncio.wait_for(tool.precheck(args), timeout=tool.timeout)

@@ -78,7 +78,9 @@ class Agent:
                 round_results = []
                 for call in reply.tool_calls:
                     self.on_event("tool_start", {"tool": call.name, "args": call.arguments})
-                    result = await self.registry.execute(call.name, call.arguments, "llm", call.parse_error)
+                    outside = any(r.data.get("outside") for r in results + round_results)
+                    result = await self.registry.execute(call.name, call.arguments, "llm", call.parse_error,
+                                                         after_outside=outside)
                     self.on_event("tool_done", {"tool": call.name, "ok": result.ok, "message": result.message})
                     conv.add({"role": "tool", "tool_name": call.name, "content": result.message})
                     round_results.append(result)

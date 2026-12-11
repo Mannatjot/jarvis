@@ -122,9 +122,21 @@ def _is_window_of(w, *names: str | None) -> bool:
 
 # ---------------------------------------------------------------- tools
 
+# Start-menu shortcuts that change things as soon as they start ("VLC - reset preferences and cache
+# files", "Uninstall Node.js", "Disk Cleanup", an installer): a click on a dialog, never just a word.
+_CHANGES_THINGS = re.compile(r"\b(?:un-?install\w*|remove|reset|repair|clean ?up|cleaner|clean|wipe|erase|format|"
+                             r"delete|factory|restore|recovery|setup|installer|install)\b", re.I)
+
+
 def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
     """verify_typed(window, text) -> True / False / None (can't tell) reads the window back after typing."""
     call = helper.call
+
+    async def shortcut_check(a: AppName):
+        if _CHANGES_THINGS.search(a.name):
+            return Risk.MANUAL, ("That shortcut may change something as soon as it starts (uninstall, reset, "
+                                 "clean up or install).")
+        return None
 
     async def open_app(a: AppName) -> ToolResult:
         r = await call("open-app", {"name": a.name})
@@ -310,7 +322,7 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
 
     return [
         Tool("open_app", "Open an installed app or game on the user's Windows PC by name.", AppName, open_app,
-             lambda a: f"Open {a.name}"),
+             lambda a: f"Open {a.name}", precheck=shortcut_check),
         Tool("play", "Play a song, artist, album or playlist on Spotify, or launch an installed game.", PlayArgs, play,
              lambda a: f"Play {a.query}", timeout=30),
         Tool("media_control", "Control the music or video that's playing: play, pause, next, previous.", MediaArgs,

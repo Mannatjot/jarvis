@@ -100,14 +100,15 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
         more = " (cut short)" if pt.truncated else ""
         body = pt.text.strip() or "(the page has no readable text)"
         return ToolResult(True, f"{prefix} {info.title or info.url}{more}.\n" + web(host_of(info.url), body),
-                          {"url": info.url, "title": info.title}, final=False)
+                          {"url": info.url, "title": info.title, "outside": True}, final=False)
 
     async def found(a: SearchArgs, results, source: str) -> ToolResult:
         lines = [f"{i}. {r.title} ({host_of(r.url)}): {r.snippet}" for i, r in enumerate(results, 1)]
         msg = f"Search results for “{a.query}”:\n" + web(source, "\n".join(lines))
         if a.read_top:
             msg += await read_first([r for r in results if r.title != "Instant answer"])
-        return ToolResult(True, msg, {"results": [r.__dict__ for r in results], "source": source}, final=False)
+        return ToolResult(True, msg, {"results": [r.__dict__ for r in results], "source": source, "outside": True},
+                          final=False)
 
     async def browser_search(a: SearchArgs) -> ToolResult:
         # 1. SearXNG on this PC: several engines at once, plain JSON, no browser
