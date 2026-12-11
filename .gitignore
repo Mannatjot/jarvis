@@ -14,3 +14,23 @@ token-*.txt
 # Local secrets
 config/local_settings.toml
 .env
+
+# Never commit, wherever they end up (belt and braces: data/ already covers JARVIS's own)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.jsonl
+*.bundle
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+*token*.txt
+n8n_token
+browser-profile/
+local_settings*.toml
+.superpowers/
+.claude/
