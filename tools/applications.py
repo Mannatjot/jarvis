@@ -189,6 +189,12 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
             return ToolResult(True, f"Opened {r.get('name') or a.name}.", r)
         return ToolResult(False, f"There's no folder called {a.name}.", r)
 
+    async def home_network_check(a: UrlArgs):
+        from tools.browser_backend import is_private_url
+        if await asyncio.to_thread(is_private_url, a.url):
+            return Risk.CONFIRM, "That address is on this PC or your home network."
+        return None
+
     async def open_website(a: UrlArgs) -> ToolResult:
         r = await call("open-url", {"url": a.url})
         host = urlparse(a.url).netloc.removeprefix("www.")
@@ -319,7 +325,7 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
              lambda a: f"Open the {a.name} folder"),
         Tool("open_website", "Show a web page to the user in their own browser. You get nothing back from it; "
              "to read a page yourself use browser_open.", UrlArgs,
-             open_website, lambda a: f"Open {a.url}"),
+             open_website, lambda a: f"Open {a.url}", precheck=home_network_check),
         Tool("web_search", "Show search results to the user in their own browser (Google, YouTube, Wikipedia, "
              "Amazon), only when they ask to see them. You get no results back; to answer a question "
              "use browser_search.",

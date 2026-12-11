@@ -60,6 +60,8 @@ def _chosen(source: str) -> str:
 
 def _clip(value: Any) -> Any:
     if isinstance(value, str):
+        from memory.secrets import redact          # passwords, codes and keys never reach the log
+        value = redact(value)
         return value if len(value) <= _MAX_STR else value[:_MAX_STR] + f"... (+{len(value) - _MAX_STR} chars)"
     if isinstance(value, dict):
         return {str(k): _clip(v) for k, v in value.items()}

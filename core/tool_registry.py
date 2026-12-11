@@ -149,7 +149,12 @@ class ToolRegistry:
         policy = self.policy[name]
         escalate_to, reasons = verdict.escalate_to, [verdict.reason] if verdict.reason else []
         if tool.precheck:
-            extra = await tool.precheck(args)
+            try:
+                extra = await asyncio.wait_for(tool.precheck(args), timeout=tool.timeout)
+            except asyncio.TimeoutError:
+                self.audit.record("rejected", source=source, tool=name, args=args.model_dump(), summary=summary,
+                                  why="safety check timed out")
+                return ToolResult(False, "I couldn't check that it's safe, so I didn't do it: " + summary)
             if extra:
                 escalate_to = stricter(extra[0], escalate_to)
                 reasons.append(extra[1])

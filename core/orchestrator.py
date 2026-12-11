@@ -26,6 +26,7 @@ from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, l
 from memory.database import MemoryStore
 from security.audit_logger import AuditLogger, new_rid, request_scope
 from security.permission_manager import Approver, PermissionManager
+from memory.secrets import redact
 from security.tighter_rules import TighterRules
 from tools.system_monitor import build_monitor_tools
 from tools.applications import build_tools
@@ -110,6 +111,7 @@ class Orchestrator:
         self._task: asyncio.Task | None = None
         self._rid = ""                        # the request running now (its actions carry this id)
         self._stopping = False
+        self._stops = 0                     # counts emergency stops (requests waiting in line check it)
         self.stop_hooks: list = []          # e.g. stop speaking
 
     async def start_services(self) -> None:
@@ -160,7 +162,11 @@ class Orchestrator:
 
     async def handle(self, text: str, channel: str = "") -> Reply:
         """channel: "voice" or "typed", for the dashboard's history."""
+        stops = self._stops                     # an emergency stop also drops requests waiting in line
         async with self._lock:
+            if self._stops != stops:
+                self.audit.record("dropped", text=text, why="emergency stop while it waited")
+                return Reply("Stopped.", "stop", 0.0)
             t0 = time.perf_counter()
             self._stopping = False
             self.desktop.stop_event.clear()
@@ -178,7 +184,7 @@ class Orchestrator:
             finally:
                 self._task, self._rid = None, ""
             reply = Reply(answer, via, time.perf_counter() - t0)
-            log.info("%s in %.2fs: %r -> %r", via, reply.seconds, text, answer)
+            log.info("%s in %.2fs: %r -> %r", via, reply.seconds, redact(text), redact(answer))
             if self.memory and self.settings.memory.log_conversations:
                 try:
                     self.memory.log_turn(text, answer, via, self._turn_tools, rid=rid, channel=channel)
@@ -284,6 +290,7 @@ class Orchestrator:
     def emergency_stop(self) -> None:
         """Stop everything now. Call on the event loop (from another thread: loop.call_soon_threadsafe)."""
         self._stopping = True
+        self._stops += 1
         self.desktop.stop_event.set()
         running = self._task is not None and not self._task.done()
         if running:

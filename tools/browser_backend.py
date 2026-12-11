@@ -14,6 +14,7 @@ import asyncio
 import ipaddress
 import logging
 import re
+import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
@@ -75,16 +76,35 @@ def host_of(url: str) -> str:
     return (urlparse(url).hostname or "").lower()
 
 
+def _private_ip(ip) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+
+
 def is_private_url(url: str) -> bool:
-    """localhost, this PC's services, the home network: never opened by the AI's request."""
-    h = host_of(url)
+    """localhost, this PC's services, the home network: never opened by the AI's request.
+
+    Browsers read 127.1, 2130706433, 0x7f000001 and 0177.0.0.1 as 127.0.0.1, and a public name can point
+    home (127.0.0.1.nip.io): addresses are parsed the way browsers do and names are looked up."""
+    h = host_of(url).rstrip(".")
     if not h or h == "localhost" or h.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
         return True
+    h = h.strip("[]")
     try:
-        ip = ipaddress.ip_address(h.strip("[]"))
+        return _private_ip(ipaddress.ip_address(h))
     except ValueError:
-        return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+        pass
+    if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}", h):
+        try:                                                    # numeric IPv4 in a browser's shorthand
+            return _private_ip(ipaddress.IPv4Address(socket.inet_aton(h)))
+        except OSError:
+            return True                                         # a number no one can read: refuse it
+    try:
+        infos = socket.getaddrinfo(h, None)
+    except (OSError, UnicodeError):
+        return False                                            # no such name: nothing to reach
+    return any(_private_ip(ipaddress.ip_address(i[4][0].split("%")[0])) for i in infos)
 
 
 # Runs in the page. Numbers the visible interactive elements and describes them.
