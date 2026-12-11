@@ -66,7 +66,7 @@ class FakeJarvis:
         self.stop_hooks, self.stopped, self.closed, self.answers = [], 0, False, []
         self.llm = llm or FakeLoad()
 
-    async def handle(self, text):
+    async def handle(self, text, channel=""):
         async with self.lock:
             if self.ask:
                 self.answers.append(await self.approver.confirm(self.ask))

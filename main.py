@@ -145,7 +145,7 @@ async def cmd_chat(settings: Settings) -> int:
             if text.lower() in {"exit", "quit", "bye"}:
                 break
             try:
-                reply = await jarvis.handle(text)
+                reply = await jarvis.handle(text, channel="typed")
             except asyncio.CancelledError:        # Ctrl+C: stop this request, keep chatting
                 asyncio.current_task().uncancel()
                 print("  [stopped]")
@@ -188,7 +188,7 @@ async def cmd_voice(settings: Settings) -> int:
 
     async def handle(text: str) -> str:
         print(f"You: {text}")
-        reply = await jarvis.handle(text)
+        reply = await jarvis.handle(text, channel="voice")
         print(f"JARVIS: {reply.text}  ({reply.via}, {reply.seconds:.1f}s)")
         return reply.text
 

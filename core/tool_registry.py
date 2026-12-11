@@ -153,11 +153,11 @@ class ToolRegistry:
                 reasons.append(extra[1])
         reason = " ".join(reasons)
         if escalate_to:
-            self.audit.record("escalated", source=source, tool=name, args=args.model_dump(),
+            self.audit.record("escalated", source=source, tool=name, args=args.model_dump(), summary=summary,
                               to=escalate_to.value, why=reason)
         decision = await self.permissions.authorize(name, policy, source, summary, escalate_to, reason)
         if not decision.allowed:
-            self.audit.record("denied", source=source, tool=name, args=args.model_dump(),
+            self.audit.record("denied", source=source, tool=name, args=args.model_dump(), summary=summary,
                               risk=decision.risk.value, how=decision.how, why=decision.message)
             return ToolResult(False, decision.message or "Not allowed.",
                               {"declined": decision.how in ("declined", "gui-declined")})
@@ -167,13 +167,13 @@ class ToolRegistry:
         except asyncio.TimeoutError:
             result = ToolResult(False, f"{summary} took too long and was stopped.")
         except asyncio.CancelledError:
-            self.audit.record("cancelled", source=source, tool=name, args=args.model_dump())
+            self.audit.record("cancelled", source=source, tool=name, args=args.model_dump(), summary=summary)
             raise
         except Exception as e:   # a broken tool must not take JARVIS down
             log.exception("tool %s failed", name)
             result = ToolResult(False, f"That failed: {getattr(e, 'user_message', None) or e}")
 
-        self.audit.record("executed", source=source, tool=name, args=args.model_dump(),
+        self.audit.record("executed", source=source, tool=name, args=args.model_dump(), summary=summary,
                           risk=decision.risk.value, how=decision.how, ok=result.ok, result=result.message)
         if self.on_executed:
             try:

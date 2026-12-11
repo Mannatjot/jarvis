@@ -172,7 +172,7 @@ class Backend:
         self.bridge.heard.emit(text)
         self.bridge.state.emit("thinking", text)
         with typed_request():
-            reply = await self.jarvis.handle(text)
+            reply = await self.jarvis.handle(text, channel="typed")
         self.bridge.reply.emit(reply.text)
         if self.settings.ui.speak_typed_replies and self.assistant is not None:
             self.assistant.announce(reply.text)
@@ -181,7 +181,7 @@ class Backend:
 
     async def _handle_voice(self, text: str) -> str:
         self.bridge.heard.emit(text)
-        reply = await self.jarvis.handle(text)
+        reply = await self.jarvis.handle(text, channel="voice")
         self.bridge.reply.emit(reply.text)
         return reply.text
 

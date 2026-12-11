@@ -87,6 +87,8 @@ class Turn:
     reply: str
     via: str
     tools: list[str]
+    rid: str = ""          # the request id its actions carry in the audit log
+    channel: str = ""      # "voice" or "typed"
 
 
 def _now() -> str:
@@ -118,6 +120,10 @@ class MemoryStore:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
+            have = {r["name"] for r in self._db.execute("PRAGMA table_info(conversations)")}
+            for col in ("rid", "channel"):          # older memory files
+                if col not in have:
+                    self._db.execute(f"ALTER TABLE conversations ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             self._db.commit()
         self.last_item: int | None = None       # "forget that": the item most recently saved, shown or found
 
@@ -281,14 +287,15 @@ class MemoryStore:
 
     # ---------------------------------------------------------------- conversations
 
-    def log_turn(self, user_text: str, reply: str, via: str = "", tools: list[str] | None = None) -> None:
-        self._exec("INSERT INTO conversations(at, user_text, reply, via, tools) VALUES (?,?,?,?,?)",
-                   (_now(), redact(user_text)[:1000], redact(reply)[:2000], via, json.dumps(tools or [])))
+    def log_turn(self, user_text: str, reply: str, via: str = "", tools: list[str] | None = None,
+                 rid: str = "", channel: str = "") -> None:
+        self._exec("INSERT INTO conversations(at, user_text, reply, via, tools, rid, channel) VALUES (?,?,?,?,?,?,?)",
+                   (_now(), redact(user_text)[:1000], redact(reply)[:2000], via, json.dumps(tools or []), rid, channel))
 
     def turns(self, start: datetime, end: datetime, limit: int = 200) -> list[Turn]:
         rows = self._rows("SELECT * FROM conversations WHERE at >= ? AND at < ? ORDER BY id LIMIT ?",
                           (start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds"), limit))
-        return [Turn(r["at"], r["user_text"], r["reply"], r["via"], json.loads(r["tools"])) for r in rows]
+        return [self._turn(r) for r in rows]
 
     def search_turns(self, query: str, limit: int = 6) -> list[Turn]:
         q = _words(query)
@@ -302,7 +309,11 @@ class MemoryStore:
             if hits:
                 scored.append((hits, r["id"], r))
         scored.sort(key=lambda s: (-s[0], -s[1]))
-        return [Turn(r["at"], r["user_text"], r["reply"], r["via"], json.loads(r["tools"])) for _, _, r in scored[:limit]]
+        return [self._turn(r) for _, _, r in scored[:limit]]
+
+    @staticmethod
+    def _turn(r: sqlite3.Row) -> Turn:
+        return Turn(r["at"], r["user_text"], r["reply"], r["via"], json.loads(r["tools"]), r["rid"], r["channel"])
 
     # ---------------------------------------------------------------- what the model is told
 

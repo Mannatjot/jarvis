@@ -19,6 +19,7 @@ from typing import Any
 from core.conversation import Conversation
 from core.ollama_client import OllamaClient, OllamaError
 from core.tool_registry import ToolRegistry, ToolResult
+from security.audit_logger import prefetch_scope
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +54,8 @@ class Agent:
                 conv.add({"role": "assistant", "content": "", "tool_calls": [
                     {"function": {"name": name, "arguments": args}}]})
                 self.on_event("tool_start", {"tool": name, "args": args})
-                result = await self.registry.execute(name, args, "llm")
+                with prefetch_scope():          # picked from the user's words, not by the model
+                    result = await self.registry.execute(name, args, "llm")
                 self.on_event("tool_done", {"tool": name, "ok": result.ok, "message": result.message})
                 conv.add({"role": "tool", "tool_name": name, "content": result.message})
                 results.append(result)

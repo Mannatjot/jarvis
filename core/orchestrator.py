@@ -24,7 +24,7 @@ from core.tool_registry import ToolRegistry
 from integrations.inbox import InboxServer
 from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, load_catalog, load_token
 from memory.database import MemoryStore
-from security.audit_logger import AuditLogger
+from security.audit_logger import AuditLogger, new_rid, request_scope
 from security.permission_manager import Approver, PermissionManager
 from tools.applications import build_tools
 from tools.browser import build_browser_tools
@@ -153,13 +153,16 @@ class Orchestrator:
         self.audit.record("notification", source=source, text=text)
         self.notify(text)
 
-    async def handle(self, text: str) -> Reply:
+    async def handle(self, text: str, channel: str = "") -> Reply:
+        """channel: "voice" or "typed", for the dashboard's history."""
         async with self._lock:
             t0 = time.perf_counter()
             self._stopping = False
             self.desktop.stop_event.clear()
             self._turn_tools, self._turn_saved = [], []
-            self._task = asyncio.ensure_future(self._route(text))
+            rid = new_rid()
+            with request_scope(rid):            # the task copies it: every action it records carries rid
+                self._task = asyncio.ensure_future(self._route(text))
             try:
                 via, answer = await self._task
             except asyncio.CancelledError:
@@ -173,7 +176,7 @@ class Orchestrator:
             log.info("%s in %.2fs: %r -> %r", via, reply.seconds, text, answer)
             if self.memory and self.settings.memory.log_conversations:
                 try:
-                    self.memory.log_turn(text, answer, via, self._turn_tools)
+                    self.memory.log_turn(text, answer, via, self._turn_tools, rid=rid, channel=channel)
                 except Exception:
                     log.exception("could not log the conversation turn")
             return reply
