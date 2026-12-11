@@ -243,6 +243,10 @@ class JarvisApp(QObject):
             dashboard = Dashboard(reader, s.paths.data / "ui_state.json")
             self.settings_page = SettingsPage(self, self.local_file,
                                               load=lambda: load_settings(DEFAULT_FILE, self.local_file))
+            from security.tighter_rules import TighterRules
+            from ui.permissions_page import PermissionsPage
+            self.permissions_page = PermissionsPage(TighterRules(s.paths.data / "permissions.json"))
+            dashboard.add_section("Permissions", self.permissions_page, glyph("shield", 16, theme.ELECTRIC))
             dashboard.add_section("Settings", self.settings_page, glyph("settings", 16, theme.ELECTRIC))
             self.dashboard = dashboard             # only once complete: a failure here is retried next time
             self._show_working()

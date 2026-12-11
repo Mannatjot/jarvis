@@ -284,7 +284,16 @@ Windows apply at once; for the rest a bar offers **Restart JARVIS**, and for the
 (it runs `scripts/setup_n8n.py` for you; Docker must be running). Safety switches, addresses, ports and
 the AI model's settings are deliberately not on the screen: they stay in the file.
 
-Memory and Permissions screens come next.
+**Permissions** (in the dashboard's rail) lists every action JARVIS can take on your PC, in plain words,
+with how it runs as built: runs straight away, asks you first, needs a click, or only from your own
+direct commands; plus each n8n workflow's level. You can make any action stricter (ask first, need a
+click, never) or untick **The AI may choose it** so only your own commands can do it. You can never make
+anything looser than the code: the rules are combined with `config/permissions.py` in the security layer
+and only ever tighten. They are saved to `data/permissions.json` and apply to the next request, no
+restart. The checks made at the moment (a Delete or Send button, opening a program, a password field)
+still come on top.
+
+The Memory screen comes next.
 
 ### Game mode
 
@@ -383,6 +392,8 @@ ui/avatar.py                  the animated orb (QPainter, CPU only)
 ui/bubble.py, ui/panel.py     the reply bubble and the compact panel
 ui/dashboard.py               the dashboard window, its rail and the Activity screen
 ui/settings_page.py           the dashboard's Settings screen
+ui/permissions_page.py        the dashboard's Permissions screen
+security/tighter_rules.py     your stricter rules from Permissions (data/permissions.json), applied live
 ui/activity.py                reads what JARVIS did (conversations + action log) for the dashboard
 ui/hud.py, ui/theme.py        shared colours, fonts, card shape and icons
 ui/single_instance.py         one copy at a time; show/dashboard/quit messages over a local pipe

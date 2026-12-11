@@ -344,3 +344,13 @@ def test_mic_menu_refills(app, tmp_path, monkeypatch):
     menu = next(a.menu() for a in j.tray_menu.actions() if a.text() == "Microphone")
     menu.aboutToShow.emit()
     assert [a.text() for a in menu.actions()] == ["Windows default", "New Mic"]
+
+
+def test_permissions_section(app, tmp_path):
+    from ui.permissions_page import PermissionsPage
+    j, _ = make_app(tmp_path)
+    j.show_dashboard("Permissions")
+    page = j.dashboard.stack.currentWidget()
+    assert isinstance(page, PermissionsPage) and j.dashboard.section == "Permissions"
+    assert page.rules.path == tmp_path / "permissions.json"
+    j.dashboard.hide()
