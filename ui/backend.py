@@ -216,7 +216,8 @@ class Backend:
         speaker, cue = self._make_speaker(), self._make_speaker()
         self.assistant = VoiceAssistant(self.settings.voice, None, speaker, cue, stack.wake, stack.vad, stack.stt,
                                         stack.tts, self._handle_voice, on_state=self._on_voice_state,
-                                        mic_factory=self._open_mic)
+                                        mic_factory=self._open_mic,
+                                        wake_only=lambda: self.jarvis.game_mode is not None)
         self.approver.voice = VoiceApprover(self.assistant)
         self.jarvis.stop_hooks.append(speaker.stop)
         try:

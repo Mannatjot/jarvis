@@ -70,14 +70,36 @@ def strip_wake_word(text: str) -> str:
     return _LEADING_WAKE.sub("", text, count=1).strip()
 
 
+# A yes must be nothing but a yes: "Okay, let's roll" from a game or a film is not an approval.
+_YES_WORDS = {"yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "affirmative", "go", "ahead", "do", "it",
+              "please", "ok", "okay", "correct", "that's", "right", "absolutely", "definitely", "fine", "jarvis"}
+
+
 def yes_or_no(text: str) -> bool | None:
-    """'Yes please' -> True, 'no, wait' -> False, anything unclear -> None. 'No' wins over 'yes'."""
+    """'Yes please' -> True, 'no, wait' -> False, anything else -> None. 'No' wins over 'yes'."""
     s = normalize(text)
     if _NO.search(s):
         return False
-    if _YES.search(s):
+    words = re.findall(r"[a-z']+", s)
+    if _YES.search(s) and len(words) <= 5 and all(w in _YES_WORDS for w in words):
         return True
     return None
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def is_echo(heard: str, spoken: str) -> bool:
+    """Did the microphone just hear JARVIS itself reading out "Jarvis, ..." (an email subject, a page)?"""
+    said = _words(spoken)
+    if not any(_JARVIS.fullmatch(w) for w in said):
+        return False
+    rest = _words(strip_wake_word(heard))[:3]
+    if not rest:
+        return True
+    n = len(rest)
+    return any(_JARVIS.fullmatch(said[i]) and said[i + 1:i + 1 + n] == rest for i in range(len(said)))
 
 
 def is_dismissal(text: str, after_interrupt: bool) -> bool:
@@ -92,12 +114,16 @@ StateSink = Callable[[State, str], None]
 class VoiceAssistant:
     def __init__(self, cfg: VoiceSettings, mic, speaker, cue_speaker, wake, vad, stt, tts, handle: Handler,
                  *, on_state: StateSink = lambda s, d: None,
-                 mic_factory: Callable[[], contextlib.AbstractAsyncContextManager] | None = None):
+                 mic_factory: Callable[[], contextlib.AbstractAsyncContextManager] | None = None,
+                 wake_only: Callable[[], bool] = lambda: False):
         self.cfg = cfg
         self.mic, self.speaker, self.cue_speaker = mic, speaker, cue_speaker
         self.wake, self.vad, self.stt, self.tts = wake, vad, stt, tts
         self.handle = handle
         self.on_state = on_state
+        # during a game (game mode) the speakers carry other people's words: no follow-up without "Jarvis"
+        self.wake_only = wake_only
+        self._spoken = ""                   # what JARVIS is saying now (so it doesn't obey its own voice)
         self.state = State.IDLE
         self.mic_lock = asyncio.Lock()      # the approver borrows the microphone mid-request
         self._announcements: asyncio.Queue[str] = asyncio.Queue()
@@ -258,6 +284,8 @@ class VoiceAssistant:
             if barged:
                 self._cue(LISTEN_TONE)
             follow_up, after_interrupt, retried = not barged, barged, False
+            if follow_up and self.wake_only():
+                return
 
     async def listen(self, timeout: float) -> Transcript | None:
         self._set(State.LISTENING)
@@ -276,6 +304,7 @@ class VoiceAssistant:
         if not text:
             return False
         audio = await asyncio.to_thread(self.tts.synthesize, text)
+        self._spoken = text
         if watch:
             _, barged = await self._race(self.speaker.play(audio, self.tts.rate), State.SPEAKING, text)
         else:
@@ -320,6 +349,10 @@ class VoiceAssistant:
                 chunk = await self.mic.read()
             if self.spotter is not None:
                 hit = await self.spotter.feed(chunk)
+                if hit is not None and self.state is State.SPEAKING and is_echo(hit.text, self._spoken):
+                    log.info("ignored JARVIS's own voice: %r", hit.text)
+                    self.wake.reset()
+                    continue
                 if hit is not None:
                     log.info("interrupted: Whisper heard %r", hit.text)
                     self._barge = hit

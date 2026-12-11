@@ -211,7 +211,8 @@ async def cmd_voice(settings: Settings) -> int:
     try:
         async with Microphone(vs.input_device) as mic:
             assistant = VoiceAssistant(vs, mic, Speaker(vs.output_device), Speaker(vs.output_device),
-                                       wake, vad, stt, tts, handle, on_state=on_state)
+                                       wake, vad, stt, tts, handle, on_state=on_state,
+                                       wake_only=lambda: jarvis.game_mode is not None)
             approver.assistant = holder["assistant"] = assistant
             jarvis.stop_hooks.append(assistant.speaker.stop)
             stopper = start_emergency_stop(settings, jarvis)
