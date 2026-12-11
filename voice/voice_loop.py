@@ -20,6 +20,8 @@ word. Silence, "thanks", "never mind" etc. end the conversation.
 
 from __future__ import annotations
 
+from memory.secrets import redact
+
 import asyncio
 import contextlib
 import logging
@@ -52,7 +54,8 @@ class State(str, Enum):
 _DISMISS = {"thanks", "thank you", "thanks a lot", "that's all", "that is all", "never mind", "nevermind",
             "nothing", "no thanks", "no thank you", "cancel", "shut up", "be quiet", "quiet", "goodbye", "bye",
             "ok thanks", "okay thanks", "that's it", "all good", "no", "nope"}
-_YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|affirmative|go ahead|do it|please do|ok|okay|correct)\b")
+_YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|affirmative|go ahead|do it|please do|ok|okay|correct|"
+                  r"of course|go for it)\b")
 _NO = re.compile(r"\b(no|nope|nah|don't|do not|cancel|stop|never ?mind|negative|wait|not)\b")
 
 
@@ -72,7 +75,8 @@ def strip_wake_word(text: str) -> str:
 
 # A yes must be nothing but a yes: "Okay, let's roll" from a game or a film is not an approval.
 _YES_WORDS = {"yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "affirmative", "go", "ahead", "do", "it",
-              "please", "ok", "okay", "correct", "that's", "right", "absolutely", "definitely", "fine", "jarvis"}
+              "please", "ok", "okay", "correct", "that's", "right", "absolutely", "definitely", "fine", "jarvis",
+              "sir", "thanks", "thank", "you", "for", "of", "course", "thing"}
 
 
 def yes_or_no(text: str) -> bool | None:
@@ -186,7 +190,7 @@ class VoiceAssistant:
                         if hit is None and not self._summoned:
                             continue
                         if hit is not None:
-                            log.info("wake word (Whisper heard %r)", hit.text)
+                            log.info("wake word (Whisper heard %r)", redact(hit.text))
                             first = hit
                     elif not self._summoned:
                         chunk = await self.mic.read()
@@ -235,7 +239,7 @@ class VoiceAssistant:
                 return True
         heard = await asyncio.to_thread(self.stt.transcribe, np.concatenate(recent))
         ok = bool(_JARVIS.search(heard.text.lower()))
-        log.info("possible wake word; Whisper heard %r -> %s", heard.text, "wake" if ok else "ignore")
+        log.info("possible wake word; Whisper heard %r -> %s", redact(heard.text), "wake" if ok else "ignore")
         self.wake.reset()
         if not ok:
             recent.clear()
@@ -350,11 +354,11 @@ class VoiceAssistant:
             if self.spotter is not None:
                 hit = await self.spotter.feed(chunk)
                 if hit is not None and self.state is State.SPEAKING and is_echo(hit.text, self._spoken):
-                    log.info("ignored JARVIS's own voice: %r", hit.text)
+                    log.info("ignored JARVIS's own voice: %r", redact(hit.text))
                     self.wake.reset()
                     continue
                 if hit is not None:
-                    log.info("interrupted: Whisper heard %r", hit.text)
+                    log.info("interrupted: Whisper heard %r", redact(hit.text))
                     self._barge = hit
                     return
                 continue

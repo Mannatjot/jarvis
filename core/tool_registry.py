@@ -165,10 +165,12 @@ class ToolRegistry:
 
         policy = self.policy[name]
         escalate_to, reasons = verdict.escalate_to, [verdict.reason] if verdict.reason else []
+        note = ""
         if after_outside and source == "llm" and name not in READS_ONLY:
             escalate_to = stricter(Risk.CONFIRM, escalate_to)
             reasons.append("The AI chose this after reading outside text (a web page, the screen, news, mail "
                            "or your calendar).")
+            note = "The AI chose this after reading outside text."
         if tool.precheck:
             try:
                 extra = await asyncio.wait_for(tool.precheck(args), timeout=tool.timeout)
@@ -183,7 +185,7 @@ class ToolRegistry:
         if escalate_to:
             self.audit.record("escalated", source=source, tool=name, args=args.model_dump(), summary=summary,
                               to=escalate_to.value, why=reason)
-        decision = await self.permissions.authorize(name, policy, source, summary, escalate_to, reason)
+        decision = await self.permissions.authorize(name, policy, source, summary, escalate_to, reason, note)
         if not decision.allowed:
             self.audit.record("denied", source=source, tool=name, args=args.model_dump(), summary=summary,
                               risk=decision.risk.value, how=decision.how, why=decision.message)

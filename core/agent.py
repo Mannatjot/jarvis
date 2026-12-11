@@ -58,6 +58,8 @@ class Agent:
                     result = await self.registry.execute(name, args, "llm")
                 self.on_event("tool_done", {"tool": name, "ok": result.ok, "message": result.message})
                 conv.add({"role": "tool", "tool_name": name, "content": result.message})
+                if result.data.get("outside"):
+                    conv.mark_outside()
                 results.append(result)
             for round_no in range(self.max_rounds):
                 if any(r.data.get("untrusted") for r in results):
@@ -78,11 +80,12 @@ class Agent:
                 round_results = []
                 for call in reply.tool_calls:
                     self.on_event("tool_start", {"tool": call.name, "args": call.arguments})
-                    outside = any(r.data.get("outside") for r in results + round_results)
                     result = await self.registry.execute(call.name, call.arguments, "llm", call.parse_error,
-                                                         after_outside=outside)
+                                                         after_outside=conv.has_outside())
                     self.on_event("tool_done", {"tool": call.name, "ok": result.ok, "message": result.message})
                     conv.add({"role": "tool", "tool_name": call.name, "content": result.message})
+                    if result.data.get("outside"):
+                        conv.mark_outside()         # someone else's words are in the history from now on
                     round_results.append(result)
                 results += round_results
 

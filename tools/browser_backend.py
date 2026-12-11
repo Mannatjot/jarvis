@@ -17,7 +17,7 @@ import re
 import socket
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, unquote, urlparse
 
 log = logging.getLogger(__name__)
 
@@ -79,15 +79,16 @@ def host_of(url: str) -> str:
 def _private_ip(ip) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+    return not ip.is_global or ip.is_multicast       # home network, this PC, carrier NAT (Tailscale), multicast
 
 
-def is_private_url(url: str) -> bool:
+def is_private_url(url: str, resolve: bool = True) -> bool:
     """localhost, this PC's services, the home network: never opened by the AI's request.
 
     Browsers read 127.1, 2130706433, 0x7f000001 and 0177.0.0.1 as 127.0.0.1, and a public name can point
-    home (127.0.0.1.nip.io): addresses are parsed the way browsers do and names are looked up."""
-    h = host_of(url).rstrip(".")
+    home (127.0.0.1.nip.io): addresses are parsed the way browsers do and names are looked up.
+    The lookup can take seconds: from async code call it through asyncio.to_thread, or with resolve=False."""
+    h = unquote(host_of(url)).lower().rstrip(".")
     if not h or h == "localhost" or h.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
         return True
     h = h.strip("[]")
@@ -100,6 +101,8 @@ def is_private_url(url: str) -> bool:
             return _private_ip(ipaddress.IPv4Address(socket.inet_aton(h)))
         except OSError:
             return True                                         # a number no one can read: refuse it
+    if not resolve:
+        return False
     try:
         infos = socket.getaddrinfo(h, None)
     except (OSError, UnicodeError):
@@ -218,10 +221,14 @@ class BrowserBackend:
 
     async def _guard(self, route) -> None:
         """Every page load (a link, a redirect, a script): refused if it would land on this PC or the home
-        network. Pictures, scripts and the rest load as usual."""
+        network; nor may a page's own requests (fetch, pictures, websockets) go there."""
         req = route.request
-        if req.resource_type == "document" and await asyncio.to_thread(is_private_url, req.url):
-            self.blocked.append(req.url)
+        if req.resource_type == "document":
+            private = await asyncio.to_thread(is_private_url, req.url)
+        else:                                  # fetch, pictures, websockets: by address, no lookup each time
+            private = is_private_url(req.url, resolve=False)
+        if private:
+            self.blocked = [*self.blocked[-49:], req.url]
             log.info("blocked a page on this PC or the home network: %s", req.url)
             await route.abort("blockedbyclient")
             return

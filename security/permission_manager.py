@@ -65,7 +65,8 @@ class PermissionManager:
         self.rules = rules          # the user's own tighter rules; can only make things stricter
 
     async def authorize(self, tool: str, policy: Policy, source: Source, summary: str,
-                        escalate_to: Risk | None = None, reason: str = "") -> Decision:
+                        escalate_to: Risk | None = None, reason: str = "", note: str = "") -> Decision:
+        """note: a short reason added to a spoken yes/no question (why it asks at all)."""
         mine = self.rules.level(tool) if self.rules else None
         risk = stricter(stricter(policy.risk, mine), escalate_to)
         if risk is Risk.FORBIDDEN:
@@ -80,7 +81,7 @@ class PermissionManager:
         if risk is Risk.SAFE:
             return Decision(True, risk, "auto")
         if risk is Risk.CONFIRM:
-            ok = await self.approver.confirm(f"{summary}?" + (f" ({reason.rstrip('.')})" if reason else ""))
+            ok = await self.approver.confirm(f"{summary}?" + (f" ({note})" if note else ""))
             return Decision(ok, risk, "confirmed" if ok else "declined", "" if ok else "You said no, so I didn't do it.")
         # MANUAL: a click on a visible dialog, nothing else
         text = f"JARVIS wants to:\n\n{summary}\n\n{reason}\n\nAllow this?".replace("\n\n\n", "\n\n")

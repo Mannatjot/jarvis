@@ -42,7 +42,7 @@ class SearxClient:
         out: list[SearchResult] = []
         for x in data.get("results", []):
             url = x.get("url") or ""
-            if not url.startswith(("http://", "https://")) or is_private_url(url):
+            if not url.startswith(("http://", "https://")) or is_private_url(url, resolve=False):
                 continue
             out.append(SearchResult(clean(x.get("title"))[:150], url, clean(x.get("content"))[:300]))
             if len(out) >= limit:

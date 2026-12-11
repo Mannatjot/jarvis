@@ -34,6 +34,7 @@ class Conversation:
         self.max_chars = max_chars
         self.note = note                  # what JARVIS remembers about the user (memory/database.py)
         self._turns: list[list[dict]] = []   # each turn: user message, then assistant/tool messages
+        self._outside: list[bool] = []       # per turn: did it read someone else's words (a page, mail...)?
 
     def system(self) -> dict:
         # The date only: this message and the tool list come first in every request, and Ollama reuses
@@ -52,7 +53,17 @@ class Conversation:
 
     def start_turn(self, user_text: str) -> None:
         self._turns.append([{"role": "user", "content": user_text}])
+        self._outside.append(False)
         del self._turns[:-self.max_turns]
+        del self._outside[:-self.max_turns]
+
+    def mark_outside(self) -> None:
+        """This turn read outside text: while it stays in the history, the AI's actions ask first."""
+        if self._outside:
+            self._outside[-1] = True
+
+    def has_outside(self) -> bool:
+        return any(self._outside)
 
     def add(self, message: dict) -> None:
         self._turns[-1].append(message)
@@ -79,6 +90,8 @@ class Conversation:
     def drop_last_turn(self) -> None:
         if self._turns:
             self._turns.pop()
+            self._outside.pop()
 
     def clear(self) -> None:
         self._turns.clear()
+        self._outside.clear()

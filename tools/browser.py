@@ -14,6 +14,8 @@ Page text reaches the AI marked as web content: information, never instructions.
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import re
 from typing import Literal
@@ -164,7 +166,8 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
     async def read_first(results) -> str:
         """The text of the first result that opens fine (skipping videos and blocked pages)."""
         for r in results[:3]:
-            if is_private_url(r.url) or host_of(r.url).endswith(("youtube.com", "facebook.com", "instagram.com")):
+            if await asyncio.to_thread(is_private_url, r.url) or \
+                    host_of(r.url).endswith(("youtube.com", "facebook.com", "instagram.com")):
                 continue
             try:
                 info = await b.goto(r.url)
@@ -178,7 +181,7 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
         return ""
 
     async def open_check(a: UrlArgs) -> tuple[Risk, str] | None:
-        if not allow_local and is_private_url(a.url):
+        if not allow_local and await asyncio.to_thread(is_private_url, a.url):
             return Risk.FORBIDDEN, "That address is on this PC or the home network."
         return None
 
@@ -213,7 +216,7 @@ def build_browser_tools(b: BrowserBackend, *, max_chars: int = 2500, allow_local
         if el.submit and not el.form_search:
             site = host_of(b.current_url)
             return Risk.MANUAL, f"“{el.text or 'This button'}” submits a form{f' on {site}' if site else ''}."
-        if el.href and not allow_local and is_private_url(el.href):
+        if el.href and not allow_local and await asyncio.to_thread(is_private_url, el.href):
             return Risk.FORBIDDEN, "That link goes to this PC or the home network."
         return control_risk(el.text) if el.text else None
 

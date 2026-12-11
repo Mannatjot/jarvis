@@ -212,7 +212,8 @@ def build_n8n_tools(client: N8nClient, catalog: dict[str, Workflow]) -> list[Too
             return None                          # the handler explains what's wrong
         for k in wf.url_inputs:
             url = str(a.inputs.get(k, ""))
-            if url and (not url.lower().startswith(("http://", "https://")) or is_private_url(url)):
+            if url and (not url.lower().startswith(("http://", "https://")) or
+                        await asyncio.to_thread(is_private_url, url)):
                 return Risk.FORBIDDEN, "Only public web pages (http or https), not ones on this PC or the home network."
         if wf.risk != "safe":
             shown = ", ".join(f"{k}: {str(v)[:80]}" for k, v in a.inputs.items())

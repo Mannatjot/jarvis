@@ -6,6 +6,8 @@ a 5-second sentence into text in about 1.3 s on this PC; 'base' in about 0.5 s.
 
 from __future__ import annotations
 
+from memory.secrets import redact
+
 import logging
 import re
 import time
@@ -73,5 +75,5 @@ class SpeechToText:
         result = Transcript(clean, confident, no_speech, logprob, time.perf_counter() - t)
         if not self.quiet:
             log.info("heard %r (confident=%s, no_speech=%.2f, logprob=%.2f, %.2fs)",
-                     clean, confident, no_speech, logprob, result.seconds)
+                     redact(clean), confident, no_speech, logprob, result.seconds)   # no spoken passwords in logs
         return result

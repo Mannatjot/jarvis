@@ -28,8 +28,9 @@ class Risk(str, Enum):
 
 # Read-only tools that send nothing anywhere: after the AI has read outside text (a web page, the screen,
 # news, mail or calendar) these still run straight away; every other tool the AI picks asks first.
-READS_ONLY = frozenset({"browser_read", "read_screen", "list_windows", "system_status", "list_timers",
-                        "now_playing", "list_memories", "recall"})
+READS_ONLY = frozenset({"browser_read", "browser_elements", "browser_tabs", "read_screen", "list_windows",
+                        "system_status", "list_timers", "now_playing", "get_volume", "list_memories", "recall",
+                        "list_workflows"})
 
 
 @dataclass(frozen=True)

@@ -110,10 +110,19 @@ def _squash(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+# what people call an app -> its program name
+_PROGRAMS = {"vscode": "code", "vs code": "code", "visual studio code": "code", "word": "winword",
+             "excel": "excel", "powerpoint": "powerpnt", "file explorer": "explorer", "outlook": "outlook",
+             "teams": "ms-teams", "edge": "msedge", "onenote": "onenote"}
+
+
 def _is_window_of(w, name: str | None) -> bool:
     """Is window w the app you named? (checked before typing into it). The title must have the name as
     whole words: "word" is not the Chrome tab "Reset your password"."""
-    q, proc = _squash(name or ""), _squash(w.process)
+    name = re.sub(r"(?i)^\s*microsoft\s+", "", name or "")
+    q, proc = _squash(name), _squash(w.process)
+    if _squash(_PROGRAMS.get(name.strip().lower(), "")) == proc != "":
+        return True
     if len(q) < 2:
         return False
     if q == proc or (len(q) >= 3 and (q in proc or proc.startswith(q))):
