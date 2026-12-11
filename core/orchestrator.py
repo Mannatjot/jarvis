@@ -26,6 +26,7 @@ from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, l
 from memory.database import MemoryStore
 from security.audit_logger import AuditLogger, new_rid, request_scope
 from security.permission_manager import Approver, PermissionManager
+from security.tighter_rules import TighterRules
 from tools.applications import build_tools
 from tools.browser import build_browser_tools
 from tools.browser_backend import BrowserBackend
@@ -53,7 +54,8 @@ class Orchestrator:
         self.settings = settings
         self.approver = approver
         self.audit = AuditLogger(settings.paths.data / "audit")
-        self.registry = ToolRegistry(PermissionManager(approver), self.audit)
+        self.rules = TighterRules(settings.paths.data / "permissions.json")    # the dashboard's Permissions
+        self.registry = ToolRegistry(PermissionManager(approver, self.rules), self.audit)
         self.helper = helper or PcHelper(settings.pc_helper.install_path, settings.pc_helper.port,
                                          timeout=settings.pc_helper.timeout,
                                          start_if_missing=settings.pc_helper.start_if_missing)

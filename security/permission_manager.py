@@ -55,18 +55,28 @@ class Decision:
     message: str = ""  # explanation when not allowed
 
 
+OFF_BY_USER = "You turned this off in the dashboard's Permissions."
+NOT_FOR_AI = "You set this so only you can start it (dashboard, Permissions)."
+
+
 class PermissionManager:
-    def __init__(self, approver: Approver):
+    def __init__(self, approver: Approver, rules: "TighterRules | None" = None):
         self.approver = approver
+        self.rules = rules          # the user's own tighter rules; can only make things stricter
 
     async def authorize(self, tool: str, policy: Policy, source: Source, summary: str,
                         escalate_to: Risk | None = None, reason: str = "") -> Decision:
-        risk = stricter(policy.risk, escalate_to)
+        mine = self.rules.level(tool) if self.rules else None
+        risk = stricter(stricter(policy.risk, mine), escalate_to)
         if risk is Risk.FORBIDDEN:
+            if escalate_to is not Risk.FORBIDDEN and mine is Risk.FORBIDDEN:
+                return Decision(False, risk, "denied", OFF_BY_USER)
             return Decision(False, risk, "denied", f"Not allowed: {reason}" if reason else f"{tool} is not allowed.")
         if source == "llm" and not policy.llm:
             return Decision(False, risk, "denied",
                             f"{tool} can only be used when the user asks for it directly, not by the AI.")
+        if source == "llm" and self.rules and self.rules.ai_off(tool):
+            return Decision(False, risk, "denied", NOT_FOR_AI)
         if risk is Risk.SAFE:
             return Decision(True, risk, "auto")
         if risk is Risk.CONFIRM:

@@ -117,14 +117,16 @@ class ToolRegistry:
     def llm_schemas(self) -> list[dict]:
         """Ollama/OpenAI-style tool list: only tools the model may use."""
         out = []
+        rules = getattr(self.permissions, "rules", None)
+        blocked = (lambda name: rules.ai_off(name)) if rules else (lambda name: False)
         for t in self._tools.values():
-            if not self.policy[t.name].llm:
+            if not self.policy[t.name].llm or blocked(t.name):     # the user's Permissions too
                 continue
             out.append({"type": "function", "function": {
                 "name": t.name, "description": t.description,
                 "parameters": _clean_schema(t.params.model_json_schema()),
             }})
-        out += [schema for schema, _, _ in self._aliases.values()]
+        out += [schema for schema, target, _ in self._aliases.values() if not blocked(target)]
         return out
 
     async def execute(self, name: str, raw_args: dict[str, Any] | None, source: Source,
