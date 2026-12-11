@@ -20,7 +20,7 @@ from typing import Protocol
 from pydantic import ValidationError
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from config.local_update import set_local
@@ -124,7 +124,7 @@ def run_n8n_setup() -> tuple[bool, str]:
 
 _STYLE = f"""
 QLabel {{ color: {theme.TEXT.name()}; font-family: "{BODY}"; }}
-QLabel#group {{ color: {theme.ICE.name()}; }}
+QLabel#heading {{ color: {theme.ICE.name()}; }}
 QLabel#help {{ color: {theme.DIM.name()}; }}
 QLabel#error {{ color: {theme.DANGER.name()}; }}
 QLabel#problem {{ color: {theme.DANGER.name()}; }}
@@ -161,7 +161,7 @@ class SettingsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(10)
-        title = QLabel("Settings", objectName="group")
+        title = QLabel("Settings", objectName="heading")
         title.setFont(font(DISPLAY, 16, QFont.DemiBold, spacing=0.5))
         outer.addWidget(title)
 
@@ -184,7 +184,7 @@ class SettingsPage(QWidget):
         groups: dict[str, QGridLayout] = {}
         for f in FIELDS:
             if f.group not in groups:
-                head = QLabel(f.group, objectName="group")
+                head = QLabel(f.group, objectName="heading")
                 head.setFont(font(DISPLAY, 11.5, QFont.DemiBold, spacing=0.4))
                 frame = QFrame(objectName="group")
                 grid = QGridLayout(frame)
@@ -192,6 +192,7 @@ class SettingsPage(QWidget):
                 grid.setHorizontalSpacing(18)
                 grid.setVerticalSpacing(4)
                 grid.setColumnStretch(1, 1)
+                grid.setColumnMinimumWidth(0, 260)          # controls line up across the groups
                 box.addWidget(head)
                 box.addWidget(frame)
                 groups[f.group] = grid
@@ -240,6 +241,7 @@ class SettingsPage(QWidget):
                 w.setSingleStep(f.step)
                 w.setSuffix(f.unit)
                 w.setKeyboardTracking(False)          # typing is saved when it is finished, not per key
+                w.setButtonSymbols(QAbstractSpinBox.NoButtons)     # type, or the arrow keys / mouse wheel
                 w.valueChanged.connect(lambda _=0, f=f: self._changed(f))
             else:
                 w = QLineEdit()

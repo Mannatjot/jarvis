@@ -88,12 +88,14 @@ class JarvisApp(QObject):
         self.state = "idle"
         self._detail = ""
         self.wake_on = settings.voice.wake_enabled
+        self._mic = settings.voice.input_device
         self._heard = ""
         self._hovered = False
         self._placed = False
         self._mic_problem = ""
         self._hotkey = None
         self.dashboard = None                # made the first time it is opened
+        self.settings_page = None
 
     # ---------------------------------------------------------------- building
 
@@ -144,6 +146,7 @@ class JarvisApp(QObject):
         m = self.tray_menu
         m.addAction("Show JARVIS", self.show_panel)
         m.addAction("Dashboard", self.show_dashboard)
+        m.addAction("Settings", self.show_settings)
         m.addSeparator()
         wake = m.addAction("Wake word")
         wake.setCheckable(True)
@@ -151,6 +154,7 @@ class JarvisApp(QObject):
         wake.toggled.connect(self._set_wake)
         mics = m.addMenu("Microphone")
         self._fill_mics(mics)
+        mics.aboutToShow.connect(lambda: self._fill_mics(mics))      # plugged in or chosen elsewhere since
         auto = m.addAction("Start with Windows")
         auto.setCheckable(True)
         auto.setChecked(startup.is_enabled(self.startup_folder()))
@@ -164,8 +168,17 @@ class JarvisApp(QObject):
         self.tray.show()
 
     def _fill_mics(self, menu: QMenu) -> None:
+        menu.clear()
         group = QActionGroup(menu)
-        current = self.settings.voice.input_device
+        current = self._mic
+        for label, value in [("Windows default", None), *((n, n) for n in self.microphones())]:
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(value == current)
+            act.setActionGroup(group)
+            act.triggered.connect(lambda _=False, v=value: self._set_mic(v))
+
+    def microphones(self) -> list[str]:
         names: list[str] = []
         try:
             import sounddevice as sd
@@ -174,12 +187,7 @@ class JarvisApp(QObject):
                     names.append(d["name"])
         except Exception as e:                      # no audio system: only the default
             log.warning("couldn't list microphones: %s", e)
-        for label, value in [("Windows default", None), *((n, n) for n in names[:12])]:
-            act = menu.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(value == current)
-            act.setActionGroup(group)
-            act.triggered.connect(lambda _=False, v=value: self._set_mic(v))
+        return names[:12]
 
     def action(self, label: str) -> QAction:
         for a in self.tray_menu.actions():
@@ -223,19 +231,49 @@ class JarvisApp(QObject):
         self.bubble.hide()
         self.panel.open_near(self.orb.geometry(), self.work_area())
 
-    def show_dashboard(self) -> None:
+    def show_dashboard(self, section: str = "Activity") -> None:
         if self.dashboard is None:
             from ui.activity import ActivityReader
-            from ui.dashboard import Dashboard
+            from ui.dashboard import Dashboard, glyph
+            from ui.settings_page import SettingsPage
             s = self.settings
             memory = s.memory.path(s.paths.root, s.paths.data)
             reader = ActivityReader(memory, s.paths.data / "audit" / "audit.jsonl")
             self.dashboard = Dashboard(reader, s.paths.data / "ui_state.json")
+            from config.settings import DEFAULT_FILE, load_settings
+            self.settings_page = SettingsPage(self, self.local_file,
+                                              load=lambda: load_settings(DEFAULT_FILE, self.local_file))
+            self.dashboard.add_section("Settings", self.settings_page, glyph("settings", 16, theme.ELECTRIC))
             self._show_working()
-        self.dashboard.show_day(self.dashboard.today())
+        self.dashboard.show_section(section)
+        if section == "Activity":
+            self.dashboard.show_day(self.dashboard.today())
         self.dashboard.show()
         self.dashboard.raise_()
         self.dashboard.activateWindow()
+
+    def show_settings(self) -> None:
+        self.show_dashboard("Settings")
+
+    # what the Settings page changes at once (SettingsActions); the tray's check marks follow
+
+    def set_wake(self, on: bool) -> None:
+        self.action("Wake word").setChecked(on)
+
+    def set_mic(self, device: str | None) -> None:
+        self._set_mic(device)
+
+    def autostart(self) -> bool:
+        return startup.is_enabled(self.startup_folder())
+
+    def set_autostart(self, on: bool) -> None:
+        self.action("Start with Windows").setChecked(on)
+
+    def set_hide_after(self, seconds: float) -> None:
+        self.autohide.hide_after = seconds
+
+    def running(self) -> Settings:
+        return self.settings
 
     def _show_working(self) -> None:
         if self.dashboard is not None:
@@ -330,6 +368,7 @@ class JarvisApp(QObject):
         self.backend.set_wake(on)
 
     def _set_mic(self, device: str | None) -> None:
+        self._mic = device
         set_local("voice", "input_device", device, self.local_file)
         self.backend.set_mic(device)
 

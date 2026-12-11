@@ -244,3 +244,23 @@ def test_expanded_card_stays_open_when_new_data_arrives(app, tmp_path):
     r.entries = [entry("11:00", "new one"), entry("10:00", "x", [act(detail="why it failed")])]
     d.refresh(force=True)
     assert not d.cards[0].expanded and d.cards[1].expanded and "why it failed" in text(d.cards[1])
+
+
+# ---------------------------------------------------------------- sections
+
+def test_sections_switch(app, tmp_path):
+    from PySide6.QtWidgets import QWidget
+    from ui.dashboard import glyph
+    d = dash(tmp_path, FakeReader())
+    page = QWidget()
+    button = d.add_section("Settings", page, glyph("check"))
+    assert d.section == "Activity" and d.stack.currentWidget() is d.activity_page
+    button.click()
+    assert d.section == "Settings" and d.stack.currentWidget() is page and not d.activity_button.isChecked()
+    day = d.day
+    QTest.keyClick(d, Qt.Key_Left)
+    assert d.day == day                               # arrows change the day only on Activity
+    d.show_section("Activity")
+    assert d.stack.currentWidget() is d.activity_page and d.activity_button.isChecked()
+    QTest.keyClick(d, Qt.Key_Left)
+    assert d.day == day - timedelta(days=1)

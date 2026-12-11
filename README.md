@@ -273,7 +273,18 @@ card sits at the top.
 It only shows: nothing in it can run, undo or delete anything. It reads `data/memory.db` (read-only) and
 `data/audit/audit.jsonl`, and only while it is open; it costs nothing when closed. The action log before
 11 December 2026 was mixed with test runs and is kept as `data/audit/audit-before-dashboard.jsonl`.
-Memory, Permissions and Settings screens come next.
+
+**Settings** (in the dashboard's rail, or **Settings** in the tray menu) changes the everyday settings
+without editing files: wake word, microphone, speech recognition (more accurate / faster), speaking
+speed, follow-up listening, beeps; when the orb hides, its size, spoken answers to typed commands, Start
+with Windows; your home city, the daily briefing time, mail alerts, calendar reminders, phone alerts;
+the conversation history; JARVIS's browser. Each change is checked, then saved to
+`config/local_settings.toml` (your comments are kept). Wake word, microphone, hide time and Start with
+Windows apply at once; for the rest a bar offers **Restart JARVIS**, and for the n8n ones **Update n8n**
+(it runs `scripts/setup_n8n.py` for you; Docker must be running). Safety switches, addresses, ports and
+the AI model's settings are deliberately not on the screen: they stay in the file.
+
+Memory and Permissions screens come next.
 
 ### Game mode
 
@@ -370,7 +381,8 @@ ui/bridge.py                  Qt signals from the assistant to the screen
 ui/approver.py                Yes/No questions on screen and by voice
 ui/avatar.py                  the animated orb (QPainter, CPU only)
 ui/bubble.py, ui/panel.py     the reply bubble and the compact panel
-ui/dashboard.py               the dashboard window and its Activity screen
+ui/dashboard.py               the dashboard window, its rail and the Activity screen
+ui/settings_page.py           the dashboard's Settings screen
 ui/activity.py                reads what JARVIS did (conversations + action log) for the dashboard
 ui/hud.py, ui/theme.py        shared colours, fonts, card shape and icons
 ui/single_instance.py         one copy at a time; show/dashboard/quit messages over a local pipe

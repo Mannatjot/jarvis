@@ -13,8 +13,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import theme
 from ui.activity import Action, Entry
@@ -72,8 +72,8 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 
 
 def glyph(kind: str, size: int = 16, color: QColor = theme.ELECTRIC) -> QPixmap:
-    """Marks drawn in code: check, cross, keyboard, bell; anything else comes from hud.state_icon."""
-    if kind not in ("check", "cross", "keyboard", "bell"):
+    """Marks drawn in code: check, cross, keyboard, bell, settings; anything else comes from hud.state_icon."""
+    if kind not in ("check", "cross", "keyboard", "bell", "settings"):
         return state_icon(kind, size, color)
     dpr = 2.0
     pix = QPixmap(int(size * dpr), int(size * dpr))
@@ -98,6 +98,15 @@ def glyph(kind: str, size: int = 16, color: QColor = theme.ELECTRIC) -> QPixmap:
             for i in range(4 - row):
                 p.drawPoint(QPointF(s * (0.26 + i * 0.16 + row * 0.08), s * y))
         p.drawLine(QPointF(s * 0.32, s * 0.67), QPointF(s * 0.68, s * 0.67))
+    elif kind == "settings":                                  # a gear
+        import math
+        p.setPen(QPen(color, max(1.4, s * 0.1), Qt.SolidLine, Qt.RoundCap))
+        c = QPointF(s / 2, s / 2)
+        p.drawEllipse(c, s * 0.2, s * 0.2)
+        for i in range(8):
+            a = i * math.tau / 8
+            p.drawLine(QPointF(c.x() + s * 0.3 * math.cos(a), c.y() + s * 0.3 * math.sin(a)),
+                       QPointF(c.x() + s * 0.42 * math.cos(a), c.y() + s * 0.42 * math.sin(a)))
     else:                                                     # bell
         p.setPen(QPen(color, max(1.2, s * 0.09), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         path = QPainterPath(QPointF(s * 0.22, s * 0.72))
@@ -279,10 +288,11 @@ class Dashboard(QWidget):
         wordmark.setFont(font(DISPLAY, 15, QFont.DemiBold, spacing=7))
         wordmark.setContentsMargins(18, 0, 0, 18)
         rbox.addWidget(wordmark)
-        self.activity_button = QPushButton("Activity", objectName="section", checkable=True, checked=True)
-        self.activity_button.setFont(font(DISPLAY, 11))
-        self.activity_button.setIcon(QIcon(glyph("check", 16, theme.ELECTRIC)))
-        rbox.addWidget(self.activity_button)
+        self._rail = rbox
+        self._sections: dict[str, tuple[QPushButton, QWidget]] = {}
+        self._section_group = QButtonGroup(self)
+        self._section_group.setExclusive(True)
+        self.section = "Activity"
         rbox.addStretch(1)
 
         # the header: which day, ‹ › Today, Problems only
@@ -328,17 +338,23 @@ class Dashboard(QWidget):
         scroll.setWidget(self._list)
         scroll.setFocusPolicy(Qt.NoFocus)
 
-        main = QVBoxLayout()
-        main.setContentsMargins(28, 22, 18, 8)
+        self.activity_page = QWidget()
+        main = QVBoxLayout(self.activity_page)
+        main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(14)
         main.addLayout(head)
         main.addWidget(self.empty_label)
         main.addWidget(scroll, 1)
+        self.stack = QStackedWidget()
+        holder = QVBoxLayout()
+        holder.setContentsMargins(28, 22, 18, 8)
+        holder.addWidget(self.stack)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(rail)
-        outer.addLayout(main, 1)
+        outer.addLayout(holder, 1)
+        self.activity_button = self.add_section("Activity", self.activity_page, glyph("check", 16, theme.ELECTRIC))
 
         self.timer = QTimer(self)
         self.timer.setInterval(REFRESH_MS)
@@ -347,6 +363,31 @@ class Dashboard(QWidget):
         if rect is not None:
             self.resize(rect.size().expandedTo(MIN_SIZE))
             self.move(rect.topLeft())
+
+    # ---------------------------------------------------------------- sections
+
+    def add_section(self, name: str, page: QWidget, icon: QPixmap) -> QPushButton:
+        """A section in the rail (Activity, Settings, ...) and its page."""
+        b = QPushButton(name, objectName="section", checkable=True)
+        b.setFont(font(DISPLAY, 11))
+        b.setIcon(QIcon(icon))
+        b.clicked.connect(lambda: self.show_section(name))
+        self._section_group.addButton(b)
+        self._rail.insertWidget(self._rail.count() - 1, b)        # above the stretch
+        self.stack.addWidget(page)
+        self._sections[name] = (b, page)
+        if len(self._sections) == 1:
+            b.setChecked(True)
+        return b
+
+    def show_section(self, name: str) -> None:
+        button, page = self._sections[name]
+        button.setChecked(True)
+        self.stack.setCurrentWidget(page)
+        self.section = name
+        reload = getattr(page, "reload", None)
+        if callable(reload) and page is not self.activity_page:
+            reload()                                   # show what the files say now
 
     # ---------------------------------------------------------------- what is shown
 
@@ -406,6 +447,8 @@ class Dashboard(QWidget):
         k = event.key()
         if k == Qt.Key_Escape:
             self.hide()
+        elif self.section != "Activity":
+            super().keyPressEvent(event)
         elif k == Qt.Key_Left:
             self.show_day(self.day - timedelta(days=1))
         elif k == Qt.Key_Right:

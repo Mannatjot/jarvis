@@ -164,7 +164,8 @@ def names(calls):
 def test_tray_menu_items(app, tmp_path):
     j, _ = make_app(tmp_path)
     labels = [a.text() for a in j.tray_menu.actions() if not a.isSeparator()]
-    assert labels == ["Show JARVIS", "Dashboard", "Wake word", "Microphone", "Start with Windows", "Restart", "Quit"]
+    assert labels == ["Show JARVIS", "Dashboard", "Settings", "Wake word", "Microphone", "Start with Windows",
+                      "Restart", "Quit"]
 
 
 def test_app_closing_orb_keeps_backend(app, tmp_path):
@@ -302,3 +303,44 @@ def test_second_copy_asks_the_first_for_the_dashboard(app, tmp_path, monkeypatch
     assert JarvisApp(s, hotkeys=False).run(dashboard=True) == 0
     assert JarvisApp(s, hotkeys=False).run() == 0
     assert sent == ["dashboard", "show"]
+
+
+# ---------------------------------------------------------------- settings
+
+def test_settings_from_tray(app, tmp_path):
+    from ui.settings_page import SettingsPage
+    j, _ = make_app(tmp_path)
+    j.action("Settings").trigger()
+    d = j.dashboard
+    assert d.isVisible() and d.section == "Settings" and isinstance(d.stack.currentWidget(), SettingsPage)
+    j.action("Dashboard").trigger()
+    assert d.section == "Activity"
+    d.hide()
+
+
+def test_settings_wake_follows_tray(app, tmp_path):
+    j, backend = make_app(tmp_path)
+    j.show_settings()
+    page = j.settings_page
+    page.controls["voice.wake_enabled"].click()
+    assert not j.action("Wake word").isChecked() and ("set_wake", False) in backend.calls
+    assert "wake_enabled = false" in (tmp_path / "local_settings.toml").read_text(encoding="utf-8")
+    hide = page.controls["ui.hide_after"]
+    hide.setValue(25)
+    assert j.autohide.hide_after == 25.0
+    page.controls["startup.enabled"].click()
+    assert j.action("Start with Windows").isChecked()
+    j.dashboard.hide()
+
+
+def test_settings_page_sees_running_settings(app, tmp_path):
+    j, _ = make_app(tmp_path)
+    assert j.running() is j.settings
+
+
+def test_mic_menu_refills(app, tmp_path, monkeypatch):
+    j, _ = make_app(tmp_path)
+    monkeypatch.setattr(j, "microphones", lambda: ["New Mic"])
+    menu = next(a.menu() for a in j.tray_menu.actions() if a.text() == "Microphone")
+    menu.aboutToShow.emit()
+    assert [a.text() for a in menu.actions()] == ["Windows default", "New Mic"]
