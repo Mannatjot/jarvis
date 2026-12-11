@@ -337,14 +337,26 @@ every action, from either path:
   ToolRegistry.execute (core/tool_registry.py)
     1 allowlist      config/permissions.py: tools not listed can't even be registered
     2 validation     security/action_validator.py: exact schema, no extra fields; delete commands or Delete keys -> MANUAL
-    3 live precheck  keystrokes aimed at a terminal -> MANUAL
+    3 live precheck  keystrokes aimed at a terminal -> MANUAL; programs, scripts, Start-menu shortcuts that
+                     uninstall/reset/clean up, Ctrl+D in Explorer -> MANUAL; home-network addresses -> ask
+                     (a check that hangs refuses); after the AI read outside text this turn (a page, the
+                     screen, news, mail, the calendar), anything it picks that isn't read-only asks first
     4 permission     security/permission_manager.py: SAFE runs; CONFIRM asks yes/no;
                      MANUAL needs a click on a Windows dialog (voice can't approve; no answer in 60 s = No)
     5 run            with a timeout; errors become short messages
-    6 audit          data/audit/audit.jsonl: every request, decision and result
+    6 audit          data/audit/audit.jsonl: every request, decision and result (passwords and codes hidden)
 ```
 
 The AI model only sees tools marked `llm=True`. Typing, key presses, closing windows and apps, locking the PC and power are your own direct commands only. There is no tool that deletes, moves, renames or writes files.
+
+The Phase 10 security audit (2026-12-11, three independent reviews) added:
+
+- Outside text can't steer the AI: after it reads a web page, search results, the screen, news, mail or the calendar, every action it picks asks you first (email still switches its tools off entirely).
+- JARVIS's browser never loads a page on this PC or the home network, however the address is written (`127.1`, `2130706433`, a name that points home) or reached (a redirect). `open_website` asks first for such addresses.
+- Voice: a spoken approval must be a plain yes ("Okay, let's roll" from a game is not one); JARVIS ignores its own voice reading out "Jarvis, ..."; in game mode a follow-up needs the wake word.
+- The emergency stop also drops requests waiting in line. An approved click goes to the window it was checked for, or nowhere. Typing goes only into the window you named (whole words: "word" is not "Reset your password").
+- A custom command the AI proposes needs a click and can't replace one of yours; a saved place the AI opens is opened as the AI.
+- Passwords and codes are hidden in the audit log and `data/logs/jarvis.log`.
 
 Windows actions go through the existing PowerShell helper (`tools/pc_helper.py`). If the old Jarvis isn't running, the helper is started hidden.
 
