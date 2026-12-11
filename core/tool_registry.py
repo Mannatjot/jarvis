@@ -13,6 +13,7 @@ a registered tool and pass arguments that fit that tool's schema.
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -46,6 +47,13 @@ class ToolResult:
 
 
 Handler = Callable[[Any], Awaitable[ToolResult]]
+
+_SOURCE: ContextVar[str] = ContextVar("tool_source", default="")
+
+
+def current_source() -> str:
+    """Who asked for the tool running now: "user" or "llm" ("" outside a tool)."""
+    return _SOURCE.get()
 # Looks at the live PC state before running (e.g. which window keystrokes would land in)
 # and may demand stricter approval: returns (risk, reason) or None.
 Precheck = Callable[[Any], Awaitable["tuple[Risk, str] | None"]]
@@ -141,6 +149,13 @@ class ToolRegistry:
             self.audit.record("rejected", source=source, tool=name, args=raw_args, why="unknown tool")
             return ToolResult(False, f"There is no tool called {name}.")
 
+        token = _SOURCE.set(source)    # prechecks and handlers can ask who called (reset when done)
+        try:
+            return await self._run(name, tool, raw_args, source, parse_error, after_outside)
+        finally:
+            _SOURCE.reset(token)
+
+    async def _run(self, name: str, tool: "Tool", raw_args, source: Source, parse_error, after_outside: bool):
         verdict = validate(name, tool.params, raw_args, parse_error)
         if not verdict.ok:
             self.audit.record("rejected", source=source, tool=name, args=raw_args, why=verdict.error)

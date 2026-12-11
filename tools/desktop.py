@@ -40,7 +40,14 @@ _MANUAL_WORDS = re.compile(
 _CONFIRM_WORDS = re.compile(r"\b(save|save as|close|exit|quit|move|rename|cut|paste)\b")
 _RUNNABLE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi",
              ".msp", ".scr", ".pif", ".lnk", ".reg", ".hta", ".cpl", ".jar", ".py", ".pyw", ".sh", ".appref-ms",
-             ".url", ".application", ".msc", ".inf", ".dll", ".sys", ".gadget", ".iso", ".img", ".vhd", ".vhdx"}
+             ".url", ".application", ".msc", ".inf", ".dll", ".sys", ".gadget", ".iso", ".img", ".vhd", ".vhdx",
+             # also run code or change the system when opened
+             ".chm", ".rdp", ".msix", ".msixbundle", ".appx", ".appxbundle", ".appinstaller", ".diagcab",
+             ".settingcontent-ms", ".search-ms", ".searchconnector-ms", ".library-ms", ".xll", ".xla", ".xlam",
+             ".docm", ".dotm", ".xlsm", ".xltm", ".pptm", ".potm", ".ppam", ".ppsm", ".sldm", ".slk", ".ws", ".wsc",
+             ".sct", ".iqy", ".cer", ".crt", ".der", ".p7b", ".pfx", ".msu", ".mst", ".accde", ".accdb", ".mdb",
+             ".mde", ".theme", ".themepack", ".deskthemepack", ".scf", ".mof", ".ins", ".isp", ".job", ".xbap",
+             ".vb", ".vbscript", ".psc1", ".ps1xml", ".cmdline", ".appref", ".website", ".desktop"}
 
 
 # ---------------------------------------------------------------- argument schemas
@@ -99,7 +106,10 @@ def control_risk(name: str) -> tuple[Risk, str] | None:
 def path_risk(p: Path) -> tuple[Risk, str] | None:
     if p.is_dir():
         return None
-    if p.suffix.lower() in _RUNNABLE:
+    name = p.name.rstrip(" .")                     # Windows ignores trailing dots and spaces: "x.exe." runs x.exe
+    if ":" in name:                                # an alternate data stream ("x.exe::$DATA")
+        return Risk.MANUAL, f"{p} names a hidden part of a file; opening it can run it."
+    if Path(name).suffix.lower() in _RUNNABLE:
         return Risk.MANUAL, f"{p} is a program or script; opening it runs it."
     return Risk.CONFIRM, f"Open the file {p}."
 

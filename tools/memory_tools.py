@@ -18,7 +18,7 @@ from typing import Literal
 from pydantic import Field
 
 from config.permissions import Risk
-from core.tool_registry import Args, NoArgs, Tool, ToolResult
+from core.tool_registry import Args, NoArgs, Tool, ToolResult, current_source
 from memory.database import Item, MemoryRefused, MemoryStore, day_range
 
 Opener = Callable[[str, str], Awaitable[ToolResult]]      # (kind "folder"/"file"/"website", target)
@@ -240,6 +240,14 @@ def build_memory_tools(store: MemoryStore, opener: Opener, *,
         kind = "website" if re.match(r"https?://", it.target, re.I) else "folder"
         return await opener(kind, it.target)
 
+    async def command_check(a: CommandArgs):
+        if current_source() != "llm":
+            return None
+        if store.command(a.phrase) is not None:
+            return Risk.FORBIDDEN, "There's already a command for that phrase; only you can change it."
+        return Risk.MANUAL, ("A custom command runs as if you said it, including actions the AI may not "
+                             "choose itself.")
+
     async def add_command(a: CommandArgs) -> ToolResult:
         try:
             it = store.add_command(a.phrase, a.does)
@@ -266,5 +274,6 @@ def build_memory_tools(store: MemoryStore, opener: Opener, *,
              timeout=10),
         Tool("open_place", "Open a saved place by its name.", OpenPlaceArgs, open_place, timeout=15),
         Tool("add_command", "Create a custom command: when the user says a phrase, JARVIS does something. Asks first.",
-             CommandArgs, add_command, lambda a: f"When you say “{a.phrase}”, {a.does}", timeout=5),
+             CommandArgs, add_command, lambda a: f"When you say “{a.phrase}”, {a.does}", timeout=5,
+             precheck=command_check),
     ]

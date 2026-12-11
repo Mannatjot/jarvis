@@ -20,7 +20,7 @@ from core.ollama_client import OllamaClient
 from core.game_mode import GameWatch, fullscreen_app_in_front
 from core.router import Router, history_request, info_request, mail_summary_request, web_question
 from core.timers import TimerService, build_timer_tools
-from core.tool_registry import ToolRegistry
+from core.tool_registry import ToolRegistry, current_source
 from integrations.inbox import InboxServer
 from integrations.n8n import N8nClient, add_workflow_aliases, build_n8n_tools, load_catalog, load_token
 from memory.database import MemoryStore
@@ -135,9 +135,10 @@ class Orchestrator:
 
     async def _open_target(self, kind: str, target: str):
         """Opens a saved place through the normal tools, with their checks (a program -> approval)."""
+        source = current_source() or "user"   # as whoever asked for the place: the AI's choice stays the AI's
         if kind == "website":
-            return await self.registry.execute("open_website", {"url": target}, "user")
-        return await self.registry.execute("open_path", {"path": target}, "user")
+            return await self.registry.execute("open_website", {"url": target}, source)
+        return await self.registry.execute("open_path", {"path": target}, source)
 
     def _executed(self, name: str, args: dict, result) -> None:
         """After each tool that ran: note it for the conversation log, and count apps and folders opened."""

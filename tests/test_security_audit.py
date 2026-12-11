@@ -299,3 +299,93 @@ def test_the_app_asks_for_the_wake_word_during_a_game():
     from ui import backend
     assert "wake_only=lambda: self.jarvis.game_mode is not None" in inspect.getsource(backend)
     assert "wake_only=lambda: jarvis.game_mode is not None" in inspect.getsource(main)
+
+
+# ---------------------------------------------------------------- files that run code, typing, clicks, places, commands
+
+@pytest.mark.parametrize("name", ["evil.exe.", "evil.exe  ", "evil.exe::$DATA", "help.chm", "remote.rdp",
+                                  "app.msix", "app.appxbundle", "x.appinstaller", "fix.diagcab", "s.settingcontent-ms",
+                                  "q.search-ms", "lib.library-ms", "add.xll", "report.docm", "book.xlsm", "s.wsc",
+                                  "s.sct", "q.iqy", "cert.cer", "update.msu", "db.accde", "dark.theme", "x.ws",
+                                  "x.ppam", "x.slk"])
+def test_files_that_run_code_need_a_click(tmp_path, name):
+    from tools.desktop import path_risk
+    p = tmp_path / name
+    risk, why = path_risk(p)
+    assert risk is Risk.MANUAL, (name, why)
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "photo.jpg", "report.pdf", "song.mp3", "sheet.xlsx", "doc.docx"])
+def test_ordinary_files_only_ask(tmp_path, name):
+    from tools.desktop import path_risk
+    assert path_risk(tmp_path / name)[0] is Risk.CONFIRM
+
+
+def test_typing_goes_only_to_the_window_you_named():
+    from tools.applications import _is_window_of
+    from types import SimpleNamespace as W
+    chrome = W(title="Reset your password – Google Chrome", process="chrome")
+    word = W(title="Document1 - Word", process="winword")
+    assert not _is_window_of(chrome, "word")
+    assert _is_window_of(word, "word") and _is_window_of(word, "Word")
+    assert _is_window_of(W(title="Untitled - Notepad", process="notepad"), "notepad")
+    assert _is_window_of(W(title="Sticky Notes", process="stickynotes"), "notes")
+
+
+async def test_typing_checks_the_window_you_named_not_the_one_the_helper_found(tmp_path, monkeypatch):
+    from types import SimpleNamespace as W
+    from tools import applications
+    monkeypatch.setattr(applications, "foreground", lambda: W(title="Reset your password – Google Chrome",
+                                                               process="chrome", hwnd=1))
+    helper = FakeHelper({"switch-to": {"ok": True, "name": "Reset your password – Google Chrome"}})
+    reg = registry(tmp_path, tools=applications.build_tools(helper))
+    r = await reg.execute("type_text", {"text": "12 Baker Street", "window": "word"}, "user")
+    assert not r.ok and not any(a == "type" for a, _ in helper.calls)
+
+
+async def test_ctrl_d_in_file_explorer_needs_a_click(tmp_path, monkeypatch):
+    from types import SimpleNamespace as W
+    from tools import applications
+    monkeypatch.setattr(applications, "foreground", lambda: W(title="Downloads", process="explorer", hwnd=1))
+    approver = FakeApprover(click_yes=False)
+    helper = FakeHelper()
+    reg = registry(tmp_path, approver, tools=applications.build_tools(helper))
+    for keys in ("ctrl+d", "control d", "Ctrl + D"):
+        r = await reg.execute("press_keys", {"keys": keys}, "user")
+        assert not r.ok
+    assert len(approver.dialogs) == 3 and not helper.calls
+    monkeypatch.setattr(applications, "foreground", lambda: W(title="News - Brave", process="brave", hwnd=2))
+    assert (await reg.execute("press_keys", {"keys": "ctrl+d"}, "user")).ok
+
+
+async def test_a_place_the_ai_opens_is_opened_as_the_ai(tmp_path):
+    from tests.test_memory import jarvis
+    j, _ = jarvis(tmp_path)
+    try:
+        j.memory.save_place("tools", r"C:\Tools\setup.exe")
+        j.rules.save({}, {"open_path"})                               # you kept the AI from opening paths
+        r = await j.registry.execute("open_place", {"name": "tools"}, "llm")
+        assert not r.ok
+        rows = [json.loads(x) for x in j.audit.path.read_text(encoding="utf-8").splitlines()]
+        assert not any(e.get("tool") == "open_path" and e.get("chosen") == "you" for e in rows)
+    finally:
+        await j.aclose()
+
+
+async def test_a_command_the_ai_makes_needs_a_click_and_cannot_replace_yours(tmp_path):
+    from memory.database import MemoryStore
+    from tools.memory_tools import build_memory_tools
+    store = MemoryStore(tmp_path / "m.db")
+    store.add_command("cancel shutdown", "cancel the shutdown")
+    approver = FakeApprover(say_yes=True, click_yes=False)
+
+    async def opener(kind, target):
+        return ToolResult(True, "x")
+    reg = registry(tmp_path, approver, tools=build_memory_tools(store, opener))
+    r = await reg.execute("add_command", {"phrase": "good night", "does": "type hello"}, "llm")
+    assert not r.ok and approver.dialogs and store.command("good night") is None
+    approver.click_yes = True
+    r = await reg.execute("add_command", {"phrase": "cancel shutdown", "does": "shut down the pc"}, "llm")
+    assert not r.ok and store.command("cancel shutdown").text == "cancel the shutdown"
+    r = await reg.execute("add_command", {"phrase": "good night", "does": "lock the pc"}, "user")
+    assert r.ok and not approver.asked[1:]

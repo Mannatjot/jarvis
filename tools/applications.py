@@ -110,14 +110,16 @@ def _squash(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
-def _is_window_of(w, *names: str | None) -> bool:
-    """Is window w the app called any of these names? (checked before typing into it)"""
-    title, proc = _squash(w.title), _squash(w.process)
-    for n in names:
-        q = _squash(n or "")
-        if len(q) >= 2 and (q == proc or q in title or (len(q) >= 3 and (q in proc or proc.startswith(q)))):
-            return True
-    return False
+def _is_window_of(w, name: str | None) -> bool:
+    """Is window w the app you named? (checked before typing into it). The title must have the name as
+    whole words: "word" is not the Chrome tab "Reset your password"."""
+    q, proc = _squash(name or ""), _squash(w.process)
+    if len(q) < 2:
+        return False
+    if q == proc or (len(q) >= 3 and (q in proc or proc.startswith(q))):
+        return True
+    words = r"\W+".join(re.escape(x) for x in re.findall(r"[a-z0-9]+", (name or "").lower()))
+    return bool(words) and re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", (w.title or "").lower()) is not None
 
 
 # ---------------------------------------------------------------- tools
@@ -276,7 +278,7 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
         where = foreground()
         if a.window and is_terminal_window(where) and not is_terminal_name(a.window):
             return ToolResult(False, "A terminal is in front instead of the app you named, so I didn't type anything.")
-        if a.window and not _is_window_of(where, a.window, shown):
+        if a.window and not _is_window_of(where, a.window):         # what you named, not what the helper found
             return ToolResult(False, f"{where.title or 'Another window'} is in front instead of {a.window}, "
                                      "so I didn't type anything.")
         r = await call("type", {"text": a.text})
@@ -289,6 +291,11 @@ def build_tools(helper: PcHelper, verify_typed=None) -> list[Tool]:
         return ToolResult(True, f"Typed it{into}.{check}", {**r, "verified": seen})
 
     async def keystroke_check(a) -> tuple[Risk, str] | None:
+        keys = getattr(a, "keys", None)
+        if keys and re.fullmatch(r"(?i)\s*(?:ctrl|control)\s*\+?\s*d\s*", keys):
+            w = foreground()
+            if (w.process or "").lower() == "explorer":
+                return Risk.MANUAL, "Ctrl+D in File Explorer sends the selected files to the Recycle Bin."
         target = getattr(a, "window", None)
         if target:
             if is_terminal_name(target):
