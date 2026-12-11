@@ -55,7 +55,7 @@ def test_gpu_query_is_hidden_and_bounded():
 
 @pytest.mark.parametrize("battery, words", [
     (None, "This PC has no battery."),
-    (namedtuple("b", "percent power_plugged secsleft")(71.4, True, -2), "Battery: 71%, charging."),
+    (namedtuple("b", "percent power_plugged secsleft")(71.4, True, -2), "Battery: 71%, plugged in."),
     (namedtuple("b", "percent power_plugged secsleft")(100, True, -2), "Battery: 100%, plugged in."),
     (namedtuple("b", "percent power_plugged secsleft")(38, False, 5400), "Battery: 38%, about 1 hour 30 minutes left."),
     (namedtuple("b", "percent power_plugged secsleft")(38, False, -1), "Battery: 38%, on battery."),
@@ -65,8 +65,8 @@ def test_say_battery(battery, words):
 
 
 def test_say_disks():
-    assert sm.say_disks([("C:\\", 120 * GB, 475 * GB), ("E:\\", 300.5 * GB, 931 * GB)]) == \
-        "Free space: C: 120 of 475 GB, E: 300 of 931 GB."
+    assert sm.say_disks([("C:\\", 120 * GB, 475 * GB), ("E:\\", 300.5 * GB, 931 * GB), ("D:\\", 0.8 * GB, 475 * GB)]) == \
+        "Free space: C: 120 GB of 475 GB, E: 300.5 GB of 931 GB, D: 819 MB of 475 GB."
     assert sm.say_disks([]) == "I couldn't read any drives."
 
 
@@ -98,7 +98,7 @@ async def test_tool_answers_each_part():
         disks=lambda: [("C:\\", 100 * GB, 200 * GB)],
         apps=lambda: [("chrome", GB)]))
     for what, words in [("ram", "RAM: 8 of 16 GB"), ("cpu", "CPU: 7%"), ("gpu", "GPU: 2% busy"),
-                        ("vram", "Video memory"), ("battery", "no battery"), ("disk", "C: 100 of 200 GB"),
+                        ("vram", "Video memory"), ("battery", "no battery"), ("disk", "C: 100 GB of 200 GB"),
                         ("apps", "chrome 1 GB")]:
         r = await tool.handler(tool.params(what=what))
         assert r.ok and words in r.message, (what, r.message)
@@ -121,8 +121,9 @@ async def test_a_failing_reading_is_said_not_raised():
     ("how much VRAM is available", "vram"), ("how much video memory is free", "vram"),
     ("how much battery is left", "battery"), ("battery", "battery"), ("what's my battery level", "battery"),
     ("how much disk space do I have", "disk"), ("how much space is left on my drives", "disk"),
-    ("free space on C drive", "disk"), ("which applications are running", "apps"),
-    ("what's running", "apps"), ("what apps are using the most memory", "apps"),
+    ("free space on C drive", "disk"), ("free space on drive e", "disk"), ("how much space is left on my PC", "disk"),
+    ("what's running", "apps"), ("what's running on my pc", "apps"), ("what apps are using the most memory", "apps"),
+    ("which programs are using the most ram", "apps"),
     ("system status", "all"), ("how is my PC doing", "all"), ("how's the computer doing", "all"),
 ])
 def test_router_sends_questions_straight_to_the_monitor(text, what):
@@ -136,12 +137,15 @@ def sm_action(what):
 
 
 @pytest.mark.parametrize("text", ["what do you remember", "show my memories", "remember that I like tea",
-                                  "open task manager", "close chrome", "what's playing"])
+                                  "open task manager", "close chrome", "what's playing",
+                                  "free space on c drive and open chrome", "free space on my phone",
+                                  "how much space is left on my google drive", "free space on youtube"])
 def test_other_requests_are_not_monitoring(text):
     p = plan(text)
     assert p is None or all(a.tool != "system_status" for a in p.actions)
 
 
+@pytest.mark.live
 def test_real_readings_work_on_this_pc():
     r = sm.SystemReader()
     vm = r.vm()
@@ -161,3 +165,10 @@ async def test_jarvis_answers_without_the_ai(tmp_path):
         assert any(s["function"]["name"] == "system_status" for s in j.registry.llm_schemas())
     finally:
         await j.aclose()
+
+
+@pytest.mark.parametrize("text", ["which apps are running", "what apps are open", "which programs are running",
+                                  "what programs are open", "what apps are open right now"])
+def test_open_apps_still_lists_windows(text):
+    p = plan(text)
+    assert p is not None and [a.tool for a in p.actions] == ["list_windows"], (text, p)

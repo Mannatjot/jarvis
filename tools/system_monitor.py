@@ -85,8 +85,8 @@ def say_battery(b: Any) -> str:
     if b is None:
         return "This PC has no battery."
     pct = round(b.percent)
-    if b.power_plugged:
-        return f"Battery: {pct}%, {'plugged in' if pct >= 100 else 'charging'}."
+    if b.power_plugged:                   # Windows can't say if it's charging (a charge limit holds it at 80%)
+        return f"Battery: {pct}%, plugged in."
     if b.secsleft is None or b.secsleft < 0:
         return f"Battery: {pct}%, on battery."
     h, m = divmod(int(b.secsleft) // 60, 60)
@@ -97,7 +97,7 @@ def say_battery(b: Any) -> str:
 def say_disks(parts: list[tuple[str, float, float]]) -> str:
     if not parts:
         return "I couldn't read any drives."
-    return "Free space: " + ", ".join(f"{mount.rstrip(chr(92)).rstrip(':')}: {int(free / GB)} of {int(total / GB)} GB"
+    return "Free space: " + ", ".join(f"{mount.rstrip(chr(92)).rstrip(':')}: {_size(free)} of {round(total / GB)} GB"
                                       for mount, free, total in parts) + "."
 
 

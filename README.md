@@ -318,12 +318,12 @@ Ask how the PC is doing; these answer at once, without the AI model (so also dur
 | `how much RAM am I using` | RAM: 19.5 of 23.7 GB used (82%). |
 | `CPU usage` | CPU: 3%. |
 | `GPU usage` / `how much VRAM is free` | GPU: 1% busy, video memory 5.3 of 6 GB used, 0.7 GB free. |
-| `battery` | Battery: 79%, charging. |
-| `how much disk space do I have` | Free space: C: 24 of 356 GB, E: 85 of 99 GB. |
+| `battery` | Battery: 79%, plugged in. |
+| `how much disk space do I have` | Free space: C: 24 GB of 356 GB, E: 85.2 GB of 99 GB. |
 | `what's running` | the 8 programs using the most memory (all of Chrome's processes count as one Chrome) |
 | `system status` / `how's my PC doing` | CPU, RAM, GPU and battery together |
 
-It only reads (psutil; the GPU through `nvidia-smi`, which comes with the NVIDIA driver, run hidden with a 3-second limit). It can't end a process; "close Spotify" stays your own command. Plain "memory" still means what JARVIS remembers.
+It only reads (psutil; the GPU through `nvidia-smi`, which comes with the NVIDIA driver, run hidden with a 3-second limit). It can't end a process; "close Spotify" stays your own command. Plain "memory" still means what JARVIS remembers, and "which apps are open" still lists your open windows.
 
 ## How a request is handled
 

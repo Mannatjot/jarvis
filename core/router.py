@@ -287,6 +287,7 @@ def history_request(text: str) -> tuple[str, dict] | None:
     return "recall", {"day": day}
 
 
+_ON_DRIVE = r"(?: on (?:my |the )?(?:[a-z] drive|drive [a-z]|[a-z]:|pc|computer|laptop|drives?|disks?))?"
 _SYSTEM = [
     ("ram", r"(?:how much )?(?:ram|memory) (?:am i using|is (?:being )?used|is in use)|"
             r"(?:what(?:'s| is) )?(?:my |the )?(?:ram|memory) usage|how much ram(?: do i have| is free| is left)?"),
@@ -296,10 +297,11 @@ _SYSTEM = [
     ("gpu", r"(?:what(?:'s| is) )?(?:my |the )?(?:gpu|graphics card) (?:usage|load)|how busy is (?:my |the )?(?:gpu|graphics card)"),
     ("battery", r"(?:what(?:'s| is) )?(?:my |the )?battery(?: level| percentage| status| life| left| remaining)?|"
                 r"how much battery(?: is| do i have)?(?: left| remaining)?"),
-    ("disk", r"how much (?:disk |storage |free )?space (?:do i have|is left|is free|is there)(?: on (?:my |the )?.+)?|"
-             r"(?:free|disk) space(?: on (?:my |the )?.+)?|how full (?:are|is) (?:my |the )?(?:drives?|disks?)"),
-    ("apps", r"(?:which|what) (?:applications|apps|programs) are (?:running|open|using the most (?:memory|ram))|"
-             r"what(?:'s| is) running(?: on (?:my |the )?(?:pc|computer))?"),
+    ("disk", r"how much (?:disk |storage |free )?space (?:do i have|is left|is free|is there)" + _ON_DRIVE + "|"
+             r"(?:free|disk) space" + _ON_DRIVE + r"|how full (?:are|is) (?:my |the )?(?:drives?|disks?)"),
+    # "which apps are running / open" stays list_windows (the windows you have open)
+    ("apps", r"(?:which|what) (?:applications|apps|programs) are using the most (?:memory|ram)|"
+             r"what(?:'s| is) running(?: on (?:my |the )?(?:pc|computer|laptop))?"),
     ("all", r"(?:system|pc|computer) status|how(?:'s| is) (?:my |the )?(?:pc|computer|laptop|system) doing"),
 ]
 
