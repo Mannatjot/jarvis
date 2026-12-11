@@ -105,7 +105,6 @@ def test_one_name_with_and_goes_to_play():
     "open tom and jerry",               # or one app name: the AI decides
     "what is the capital of france",
     "tell me a joke",
-    "how much ram do i have",
     "can you delete my downloads folder",
     "look up on the web: what is the tallest building in the world?",   # questions: the AI searches, answers
     "look up who won the champions league",

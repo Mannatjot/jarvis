@@ -50,6 +50,7 @@ TOOL_POLICY: dict[str, Policy] = {
     "set_timer":      Policy(Risk.SAFE, llm=True),
     "list_timers":    Policy(Risk.SAFE, llm=True),
     "cancel_timers":  Policy(Risk.SAFE, llm=True),
+    "system_status":  Policy(Risk.SAFE, llm=True),      # read-only: RAM, CPU, GPU, battery, disks, top apps
 
     # desktop (tools/desktop.py): each checks live what it would really hit and escalates;
     # protected windows (JARVIS itself, sign-in, UAC, Windows Security) are FORBIDDEN

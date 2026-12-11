@@ -41,6 +41,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "list_timers": (APPS, "List timers"),
     "cancel_timers": (APPS, "Cancel timers"),
     "screenshot": (APPS, "Take a screenshot"),
+    "system_status": (DESK, "Check RAM, CPU, GPU, battery, disks and running apps"),
     "open_folder": (DESK, "Open a folder"),
     "open_path": (DESK, "Open a file or program"),
     "open_website": (DESK, "Open a website in your browser"),

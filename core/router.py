@@ -287,6 +287,31 @@ def history_request(text: str) -> tuple[str, dict] | None:
     return "recall", {"day": day}
 
 
+_SYSTEM = [
+    ("ram", r"(?:how much )?(?:ram|memory) (?:am i using|is (?:being )?used|is in use)|"
+            r"(?:what(?:'s| is) )?(?:my |the )?(?:ram|memory) usage|how much ram(?: do i have| is free| is left)?"),
+    ("cpu", r"(?:what(?:'s| is) )?(?:my |the )?(?:cpu|processor) (?:usage|load)|how busy is (?:my |the )?(?:cpu|processor)"),
+    ("vram", r"how much (?:vram|video memory|gpu memory)(?: is| do i have)?(?: available| free| left| used)?|"
+             r"(?:what(?:'s| is) )?(?:my |the )?(?:vram|video memory) usage"),
+    ("gpu", r"(?:what(?:'s| is) )?(?:my |the )?(?:gpu|graphics card) (?:usage|load)|how busy is (?:my |the )?(?:gpu|graphics card)"),
+    ("battery", r"(?:what(?:'s| is) )?(?:my |the )?battery(?: level| percentage| status| life| left| remaining)?|"
+                r"how much battery(?: is| do i have)?(?: left| remaining)?"),
+    ("disk", r"how much (?:disk |storage |free )?space (?:do i have|is left|is free|is there)(?: on (?:my |the )?.+)?|"
+             r"(?:free|disk) space(?: on (?:my |the )?.+)?|how full (?:are|is) (?:my |the )?(?:drives?|disks?)"),
+    ("apps", r"(?:which|what) (?:applications|apps|programs) are (?:running|open|using the most (?:memory|ram))|"
+             r"what(?:'s| is) running(?: on (?:my |the )?(?:pc|computer))?"),
+    ("all", r"(?:system|pc|computer) status|how(?:'s| is) (?:my |the )?(?:pc|computer|laptop|system) doing"),
+]
+
+
+def _system_plan(s: str) -> Plan | None:
+    """'How much RAM am I using', 'battery', 'what's running': straight to the read-only monitor."""
+    for what, pattern in _SYSTEM:
+        if re.fullmatch(_ASK + r"(?:" + pattern + r")", s):
+            return Plan((Action("system_status", {"what": what}),))
+    return None
+
+
 def _memory_plan(s: str, original: str) -> Plan | None:
     def run(tool: str, **args) -> Plan:
         return Plan((Action(tool, args),))
@@ -677,7 +702,8 @@ def plan(text: str) -> Plan | None:
         return None
     if re.match(r"^(type|dictate)\b", s):      # "type salt and pepper" is one thing to type
         return _clause(s, text)
-    if (job := _n8n_plan(s, text)) or (job := _google_plan(s, text)) or (job := _memory_plan(s, text)):
+    if (job := _system_plan(s)) or (job := _n8n_plan(s, text)) or (job := _google_plan(s, text)) or \
+            (job := _memory_plan(s, text)):
         return job
     parts = [p for p in _SPLIT.split(s) if p]
     if len(parts) > 1:

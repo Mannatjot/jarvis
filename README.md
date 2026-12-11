@@ -16,8 +16,8 @@ A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Oll
 | 7 | n8n: authenticated webhooks, notifications back to JARVIS; weather, money, news, briefing, routines, page watch, price alerts, health watch, phone push, Gmail (read, drafts) and Calendar | Done (2026-12-10) |
 | 8 | Memory: preferences, facts, task context, saved places, custom commands, conversation log, often-used apps | Done (2026-12-10) |
 | 9a | Floating JARVIS: runs in the background with a tray icon, an animated orb, a reply bubble and a compact panel | Done (2026-12-10) |
-| 9b | Dashboard: memory, permissions and settings screens | Next |
-| 10 | Hardening | |
+| 9b | Dashboard: activity, permissions, memory and settings screens | Done (2026-12-11) |
+| 10 | Hardening: system monitoring (done), security audit, performance | In progress |
 
 The old Chrome Jarvis (`legacy_web/`, installed in `C:\Users\Lenovo\Jarvis`) keeps working until the new one replaces it.
 
@@ -304,10 +304,26 @@ as by voice: passwords, PINs and codes are never kept. Changes apply to the next
 Qwen needs about 4 GB of the RTX 4050's 6 GB of graphics memory. During a game that memory belongs to the game: in a GTA session Qwen took it, the game stuttered and Qwen took 47 s to answer. So while a full-screen app without a title bar is in front (a game, a full-screen video; checked every 2 seconds):
 
 - Qwen is taken off the GPU at once, and saying "Jarvis" no longer pre-loads it.
-- Quick commands stay instant and use no GPU: volume, music, opening and closing apps, timers.
+- Quick commands stay instant and use no GPU: volume, music, opening and closing apps, timers, system status.
 - Anything that needs Qwen asks first: "That needs the AI model, which will slow your game for a few seconds. Go ahead?" Yes runs it and frees the GPU again afterwards; No does nothing.
 
 JARVIS also always runs at below-normal CPU priority, so a game wins when both want the CPU. If the game's sound comes through speakers, JARVIS hears its dialogue and checks each line for "Jarvis" (about 1 CPU-second each); a headset avoids that.
+
+### System monitoring
+
+Ask how the PC is doing; these answer at once, without the AI model (so also during a game):
+
+| Say | Answer, for example |
+|---|---|
+| `how much RAM am I using` | RAM: 19.5 of 23.7 GB used (82%). |
+| `CPU usage` | CPU: 3%. |
+| `GPU usage` / `how much VRAM is free` | GPU: 1% busy, video memory 5.3 of 6 GB used, 0.7 GB free. |
+| `battery` | Battery: 79%, charging. |
+| `how much disk space do I have` | Free space: C: 24 of 356 GB, E: 85 of 99 GB. |
+| `what's running` | the 8 programs using the most memory (all of Chrome's processes count as one Chrome) |
+| `system status` / `how's my PC doing` | CPU, RAM, GPU and battery together |
+
+It only reads (psutil; the GPU through `nvidia-smi`, which comes with the NVIDIA driver, run hidden with a 3-second limit). It can't end a process; "close Spotify" stays your own command. Plain "memory" still means what JARVIS remembers.
 
 ## How a request is handled
 
@@ -367,6 +383,7 @@ tools/desktop_backend.py      UI Automation (pywinauto) and mouse (PyAutoGUI) on
 tools/browser.py              browser tools and their live safety checks
 tools/browser_backend.py      Playwright driving Brave/Chrome with JARVIS's own profile
 tools/web_search.py           SearXNG client (JARVIS's private search engine)
+tools/system_monitor.py       RAM, CPU, GPU, battery, disks, top apps (read-only)
 integrations/n8n.py           n8n client, workflow catalogue, run_workflow/list_workflows, token
 integrations/inbox.py         the 127.0.0.1 server n8n sends notifications to
 integrations/workflows/       n8n workflows (made by build.py, JS in js.py) and catalog.toml

@@ -27,6 +27,7 @@ from memory.database import MemoryStore
 from security.audit_logger import AuditLogger, new_rid, request_scope
 from security.permission_manager import Approver, PermissionManager
 from security.tighter_rules import TighterRules
+from tools.system_monitor import build_monitor_tools
 from tools.applications import build_tools
 from tools.browser import build_browser_tools
 from tools.browser_backend import BrowserBackend
@@ -72,6 +73,7 @@ class Orchestrator:
         self.registry.register_all(build_browser_tools(self.browser, max_chars=bs.max_read_chars,
                                                        allow_local=bs.allow_local_pages, searx=self.searx))
         self.registry.register_all(build_timer_tools(self.timers))
+        self.registry.register_all(build_monitor_tools())      # RAM, CPU, GPU, battery, disks: read-only
         self.notify = notify
         ns = settings.n8n
         self.n8n_token = load_token(ns.token_path(settings.paths.root)) if ns.enabled else None
