@@ -148,3 +148,37 @@ def test_tests_never_touch_real_rules(tmp_path):
     j = Orchestrator(real, FakeApprover(), helper=FakeHelper(), llm=FakeLLM())
     assert j.registry.permissions.rules is not None
     assert not j.registry.permissions.rules.path.resolve().is_relative_to(real.paths.data.resolve())
+
+
+# ---------------------------------------------------------------- final review fixes
+
+@pytest.mark.parametrize("raw", ['{"stricter": {"open_app": []}}', '{"stricter": {"open_app": "confirm"}, "ai_off": [[1]]}',
+                                 "[" * 5000 + "]" * 5000])
+async def test_wrong_types_never_crash_and_are_reported(tmp_path, raw):
+    pm, _, rules = manager(tmp_path)
+    write(rules.path, {"open_app": "manual"})
+    assert rules.level("open_app") is Risk.MANUAL
+    write(rules.path, raw=raw)
+    d = await pm.authorize("open_app", TOOL_POLICY["open_app"], "user", "Open Spotify")
+    assert d.risk is Risk.MANUAL and rules.problem                      # last good kept, and said so
+    assert rules.level("open_app") is Risk.MANUAL and rules.problem     # still reported next time
+    fresh = TighterRules(rules.path)
+    assert fresh.snapshot() == ({}, frozenset()) and fresh.problem and not fresh.loaded_ok
+
+
+def test_a_failed_read_is_retried(tmp_path, monkeypatch):
+    from pathlib import Path
+    rules = TighterRules(tmp_path / "permissions.json")
+    write(rules.path, {"power": "forbidden"})
+    real = Path.read_text
+    fail = {"n": 1}
+
+    def flaky(self, *a, **k):
+        if fail["n"]:
+            fail["n"] -= 1
+            raise PermissionError("in use by another process")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert rules.level("power") is None and rules.problem
+    assert rules.level("power") is Risk.FORBIDDEN and rules.problem == ""

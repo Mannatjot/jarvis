@@ -8,6 +8,7 @@ data/permissions.json and apply to the next request (security/tighter_rules.py).
 from __future__ import annotations
 
 import logging
+import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -215,8 +216,11 @@ QComboBox[tightened="true"] {{ color: {theme.GOLD.name()}; border-color: rgba(24
         self._show_problem()
 
     def _show_problem(self) -> None:
-        self.problem_label.setText(self.rules.problem)
-        self.problem_label.setVisible(bool(self.rules.problem))
+        text = self.rules.problem
+        if text and not self.rules.loaded_ok:     # this screen never saw your rules: say what a change does
+            text += " The screen can't show your earlier rules; any change here replaces them all."
+        self.problem_label.setText(text)
+        self.problem_label.setVisible(bool(text))
 
     def _save(self) -> None:
         if self._loading:
@@ -228,10 +232,20 @@ QComboBox[tightened="true"] {{ color: {theme.GOLD.name()}; border-color: rgba(24
                 levels[tool] = Risk(combo.currentData())
             if self.policy[tool].llm and not ai.isChecked():
                 ai_off.add(tool)
-        try:
-            self.rules.save(levels, ai_off)
-        except OSError as e:
-            self.saved_label.setText(f"Couldn't save: {e}")
-            return
+        for attempt in range(5):                  # JARVIS may be reading it at this very moment
+            try:
+                self.rules.save(levels, ai_off)
+                break
+            except PermissionError:
+                if attempt < 4:
+                    time.sleep(0.05)
+                    continue
+                self.saved_label.setText("Couldn't save: the rules file is in use. Nothing changed; try again.")
+                self.reload()                     # show what is really in force
+                return
+            except OSError as e:
+                self.saved_label.setText(f"Couldn't save: {e}. Nothing changed.")
+                self.reload()
+                return
         self.saved_label.setText("Saved. It applies to the next request.")
         self._show_problem()

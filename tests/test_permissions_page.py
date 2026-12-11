@@ -87,3 +87,42 @@ def test_reload_follows_the_file(app, tmp_path):
     rules.save({"lock_pc": Risk.MANUAL}, set())
     p.reload()
     assert p.rows["lock_pc"][0].currentText() == "Needs a click"
+
+
+# ---------------------------------------------------------------- final review fixes
+
+def test_page_opened_on_a_broken_file_warns_a_change_replaces_all(app, tmp_path):
+    p, _ = page(tmp_path, "{oops")
+    assert "replaces them all" in p.problem_label.text()
+
+
+def test_failed_save_shows_the_real_state(app, tmp_path, monkeypatch):
+    import os as _os
+    p, rules = page(tmp_path)
+    monkeypatch.setattr(_os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError("in use")))
+    import ui.permissions_page as pp
+    monkeypatch.setattr(pp.time, "sleep", lambda s: None)
+    combo = p.rows["open_app"][0]
+    combo.setCurrentIndex(items(combo).index("Never"))
+    assert "Couldn't save" in p.saved_label.text()
+    assert combo.currentIndex() == 0 and rules.level("open_app") is None
+
+
+def test_save_retries_a_busy_file(app, tmp_path, monkeypatch):
+    import os as _os
+    import ui.permissions_page as pp
+    p, rules = page(tmp_path)
+    real = _os.replace
+    busy = {"n": 2}
+
+    def flaky(a, b):
+        if busy["n"]:
+            busy["n"] -= 1
+            raise PermissionError("in use")
+        return real(a, b)
+
+    monkeypatch.setattr(_os, "replace", flaky)
+    monkeypatch.setattr(pp.time, "sleep", lambda s: None)
+    combo = p.rows["mute"][0]
+    combo.setCurrentIndex(items(combo).index("Never"))
+    assert rules.level("mute") is Risk.FORBIDDEN and "Saved" in p.saved_label.text()

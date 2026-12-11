@@ -31,6 +31,7 @@ class TighterRules:
         self._levels: dict[str, Risk] = {}
         self._ai_off: frozenset[str] = frozenset()
         self.problem = ""
+        self.loaded_ok = False      # the file was read fine at least once (or there is none)
 
     def _refresh(self) -> None:
         with self._lock:
@@ -38,14 +39,14 @@ class TighterRules:
                 st = self.path.stat()
             except FileNotFoundError:
                 self._seen, self._levels, self._ai_off, self.problem = None, {}, frozenset(), ""
+                self.loaded_ok = True
                 return
             except OSError as e:
-                self.problem = f"Can't read {self.path.name}: {e}"
+                self._report(f"Can't read {self.path.name} right now, so the rules from before stay in force: {e}")
                 return
             key = (st.st_mtime_ns, st.st_size)
             if key == self._seen:
                 return
-            self._seen = key
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
@@ -54,14 +55,27 @@ class TighterRules:
                 ai_off = data.get("ai_off", [])
                 if not isinstance(stricter, dict) or not isinstance(ai_off, list):
                     raise ValueError("'stricter' must be an object and 'ai_off' a list")
-            except (OSError, ValueError) as e:
-                self.problem = f"{self.path.name} has a mistake, so the rules from before stay in force: {e}"
-                log.warning("permission rules not read: %s", e)
+                if not all(isinstance(v, str) for v in stricter.values()) or \
+                        not all(isinstance(t, str) for t in ai_off):
+                    raise ValueError("levels and tool names must be text")
+                # unknown tools and levels are ignored; "safe" can't make anything stricter
+                levels = {t: _LEVELS[v] for t, v in stricter.items()
+                          if isinstance(t, str) and t in TOOL_POLICY and isinstance(v, str) and v in _LEVELS}
+                off = frozenset(t for t in ai_off if isinstance(t, str) and t in TOOL_POLICY)
+            except OSError as e:          # held open by another program for a moment: read again next time
+                self._report(f"Can't read {self.path.name} right now, so the rules from before stay in force: {e}")
                 return
-            # unknown tools and levels are ignored; "safe" can't make anything stricter
-            self._levels = {t: _LEVELS[v] for t, v in stricter.items() if t in TOOL_POLICY and v in _LEVELS}
-            self._ai_off = frozenset(t for t in ai_off if isinstance(t, str) and t in TOOL_POLICY)
-            self.problem = ""
+            except Exception as e:        # any mistake in the file; never crash a request over it
+                self._report(f"{self.path.name} has a mistake, so the rules from before stay in force: {e}")
+                return
+            self._seen, self._levels, self._ai_off, self.problem = key, levels, off, ""
+            self.loaded_ok = True
+
+    def _report(self, message: str) -> None:
+        """The file wasn't read: nothing changes (the last good rules stay), and it is tried again next time."""
+        if message != self.problem:
+            log.warning("permission rules: %s", message)
+        self.problem = message
 
     def level(self, tool: str) -> Risk | None:
         self._refresh()
