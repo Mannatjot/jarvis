@@ -34,3 +34,7 @@ browser-profile/
 local_settings*.toml
 .superpowers/
 .claude/
+
+# Personal notes kept on this PC only
+master_prompt.md
+dashboard.md

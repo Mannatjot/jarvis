@@ -1,6 +1,6 @@
 # JARVIS
 
-A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Ollama, with a controlled tool layer. It is being built in phases from `master_prompt.md`. See `docs/phase1-assessment.md` for the architecture and plan.
+A voice assistant for this Windows PC that runs locally: Qwen 2.5 7B through Ollama, with a controlled tool layer. It is built in phases from the author's own brief (kept private). See `docs/phase1-assessment.md` for the architecture and plan.
 
 ## Status
 
