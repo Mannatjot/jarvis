@@ -73,7 +73,7 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 
 def glyph(kind: str, size: int = 16, color: QColor = theme.ELECTRIC) -> QPixmap:
     """Marks drawn in code: check, cross, keyboard, bell, settings; anything else comes from hud.state_icon."""
-    if kind not in ("check", "cross", "keyboard", "bell", "settings", "shield"):
+    if kind not in ("check", "cross", "keyboard", "bell", "settings", "shield", "memory"):
         return state_icon(kind, size, color)
     dpr = 2.0
     pix = QPixmap(int(size * dpr), int(size * dpr))
@@ -98,6 +98,12 @@ def glyph(kind: str, size: int = 16, color: QColor = theme.ELECTRIC) -> QPixmap:
             for i in range(4 - row):
                 p.drawPoint(QPointF(s * (0.26 + i * 0.16 + row * 0.08), s * y))
         p.drawLine(QPointF(s * 0.32, s * 0.67), QPointF(s * 0.68, s * 0.67))
+    elif kind == "memory":                                    # a small stack of cards
+        p.setPen(QPen(color, max(1.2, s * 0.08), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawRoundedRect(QRectF(s * 0.18, s * 0.3, s * 0.64, s * 0.5), s * 0.06, s * 0.06)
+        p.drawLine(QPointF(s * 0.26, s * 0.2), QPointF(s * 0.74, s * 0.2))
+        p.drawLine(QPointF(s * 0.32, s * 0.48), QPointF(s * 0.68, s * 0.48))
+        p.drawLine(QPointF(s * 0.32, s * 0.62), QPointF(s * 0.58, s * 0.62))
     elif kind == "shield":
         p.setPen(QPen(color, max(1.3, s * 0.09), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         path = QPainterPath(QPointF(s * 0.5, s * 0.1))

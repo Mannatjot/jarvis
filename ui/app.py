@@ -247,6 +247,11 @@ class JarvisApp(QObject):
             from ui.permissions_page import PermissionsPage
             self.permissions_page = PermissionsPage(TighterRules(s.paths.data / "permissions.json"))
             dashboard.add_section("Permissions", self.permissions_page, glyph("shield", 16, theme.ELECTRIC))
+            from memory.database import MemoryStore
+            from ui.memory_page import MemoryPage
+            memory_file = s.memory.path(s.paths.root, s.paths.data)
+            self.memory_page = MemoryPage(lambda: MemoryStore(memory_file), s.memory.enabled, self.ask)
+            dashboard.add_section("Memory", self.memory_page, glyph("memory", 16, theme.ELECTRIC))
             dashboard.add_section("Settings", self.settings_page, glyph("settings", 16, theme.ELECTRIC))
             self.dashboard = dashboard             # only once complete: a failure here is retried next time
             self._show_working()

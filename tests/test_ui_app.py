@@ -354,3 +354,14 @@ def test_permissions_section(app, tmp_path):
     assert isinstance(page, PermissionsPage) and j.dashboard.section == "Permissions"
     assert page.rules.path == tmp_path / "permissions.json"
     j.dashboard.hide()
+
+
+def test_memory_section(app, tmp_path):
+    from ui.memory_page import MemoryPage
+    j, _ = make_app(tmp_path)
+    j.show_dashboard("Memory")
+    d = j.dashboard
+    assert isinstance(d.stack.currentWidget(), MemoryPage) and d.section == "Memory"
+    rail = [b.text() for b in d.findChildren(type(d.activity_button)) if b.objectName() == "section"]
+    assert rail == ["Activity", "Permissions", "Memory", "Settings"]
+    d.hide()

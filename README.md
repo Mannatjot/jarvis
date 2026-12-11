@@ -293,7 +293,11 @@ and only ever tighten. They are saved to `data/permissions.json` and apply to th
 restart. The checks made at the moment (a Delete or Send button, opening a program, a password field)
 still come on top.
 
-The Memory screen comes next.
+**Memory** (in the dashboard's rail) shows what JARVIS remembers about you: preferences, facts, current
+tasks, saved places and your own commands, each marked "from you" or "noticed by the AI" (saved after
+you said yes). Search it, **Edit** to correct something, **Forget** to remove it (it always asks first;
+this can't be undone), or add a preference, fact or current task at the bottom. The same checks apply
+as by voice: passwords, PINs and codes are never kept. Changes apply to the next request.
 
 ### Game mode
 
@@ -393,6 +397,7 @@ ui/bubble.py, ui/panel.py     the reply bubble and the compact panel
 ui/dashboard.py               the dashboard window, its rail and the Activity screen
 ui/settings_page.py           the dashboard's Settings screen
 ui/permissions_page.py        the dashboard's Permissions screen
+ui/memory_page.py             the dashboard's Memory screen
 security/tighter_rules.py     your stricter rules from Permissions (data/permissions.json), applied live
 ui/activity.py                reads what JARVIS did (conversations + action log) for the dashboard
 ui/hud.py, ui/theme.py        shared colours, fonts, card shape and icons
