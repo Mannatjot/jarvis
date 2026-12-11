@@ -26,6 +26,7 @@ DEFAULT_SIZE = QSize(920, 620)
 MIN_SIZE = QSize(720, 480)
 REFRESH_MS = 3000
 ANSWER_CHARS = 300           # about three lines of a card; the rest on click
+SUMMARY_CHARS = 90           # one action's line (typed text can be 500 characters); the rest on click
 
 # outcome -> (mark, colour, words after the summary)
 OUTCOMES: dict[str, tuple[str, QColor, str]] = {
@@ -137,6 +138,7 @@ class EntryCard(QFrame):
         self.entry = entry
         self.expanded = False
         self._details: list[QLabel] = []
+        self._summaries: list[tuple[QLabel, str]] = []
         self.setFocusPolicy(Qt.StrongFocus)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         box = QVBoxLayout(self)
@@ -183,7 +185,7 @@ class EntryCard(QFrame):
                 box.addWidget(d)
         self._show_answer()
         self.setAccessibleName(f"{entry.at:%H:%M} {entry.said}")
-        if self._details or len(entry.answer) > ANSWER_CHARS:
+        if self._details or len(entry.answer) > ANSWER_CHARS or any(len(s) > SUMMARY_CHARS for _, s in self._summaries):
             self.setCursor(Qt.PointingHandCursor)
             self.setToolTip("Click for details")
 
@@ -193,7 +195,9 @@ class EntryCard(QFrame):
         row.setSpacing(8)
         row.addSpacing(4)
         row.addWidget(_icon(glyph(mark, 16, colour)))
-        row.addWidget(_label(a.summary, "", 10), 0)
+        summary = _label(trim(a.summary, SUMMARY_CHARS), "", 10)
+        self._summaries.append((summary, a.summary))
+        row.addWidget(summary, 0)
         if words:
             w = _label(words, "", 9.5)
             w.setStyleSheet(f"color: {colour.name()};")
@@ -217,6 +221,9 @@ class EntryCard(QFrame):
         self.expanded = not self.expanded
         for d in self._details:
             d.setVisible(self.expanded)
+        for label, full in self._summaries:
+            label.setWordWrap(self.expanded)
+            label.setText(full if self.expanded else trim(full, SUMMARY_CHARS))
         self._show_answer()
 
     def mousePressEvent(self, event) -> None:
@@ -249,6 +256,7 @@ class Dashboard(QWidget):
         self.day = today()
         self._follow_today = True
         self._working: str | None = None
+        self._stale = False                  # something changed while hidden: rebuild when shown
         self._entries: list[Entry] = []
         self.cards: list[EntryCard] = []
         self.setObjectName("Dashboard")
@@ -360,7 +368,10 @@ class Dashboard(QWidget):
         if text == self._working:
             return
         self._working = text
-        self._rebuild()
+        if self.isVisible():
+            self._rebuild()
+        else:
+            self._stale = True
 
     def _rebuild(self) -> None:
         today = self.today()
@@ -368,7 +379,9 @@ class Dashboard(QWidget):
         self.date_label.setText(f"Today, {name}" if self.day == today else name)
         self.next_button.setEnabled(self.day < today)
         self.today_button.setEnabled(self.day != today)
-        expanded = {id(c.entry) for c in self.cards if c.expanded}
+        self._stale = False
+        key = lambda e: (e.at, e.kind, e.said)              # the reader makes new objects on every read
+        expanded = {key(c.entry) for c in self.cards if c.expanded and c.entry is not None}
         for c in self.cards:
             self._list_box.removeWidget(c)
             c.hide()                     # at once: deleteLater only runs on the next pass of the event loop
@@ -379,7 +392,7 @@ class Dashboard(QWidget):
             self.cards.append(EntryCard(None, self._working))
         for e in self._entries:
             card = EntryCard(e)
-            if id(e) in expanded:
+            if key(e) in expanded:
                 card.toggle()
             self.cards.append(card)
         for i, c in enumerate(self.cards):
@@ -405,6 +418,8 @@ class Dashboard(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.timer.start()
+        if self._stale:
+            self._rebuild()
 
     def hideEvent(self, event) -> None:
         self.timer.stop()

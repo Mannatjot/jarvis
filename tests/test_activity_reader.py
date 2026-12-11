@@ -232,3 +232,29 @@ def test_long_texts_are_kept_for_the_window(files):
     turn(db, at("10:00:00"), "q", reply="r" * 2000)
     (e,) = ActivityReader(db, log).day(DAY)
     assert e.answer == "r" * 2000 and isinstance(e.at, datetime)
+
+
+# ---------------------------------------------------------------- final review fixes
+
+def test_action_of_an_unlogged_request_is_not_given_to_the_next(files):
+    db, log = files
+    turn(db, at("10:00:30"), "the next request", rid="r2")
+    audit(log, ex(at("10:00:10"), rid="r1"))            # r1 was cancelled from outside: no turn logged
+    entries = ActivityReader(db, log).day(DAY)
+    assert [(e.kind, len(e.actions)) for e in entries] == [("request", 0), ("orphan", 1)]
+
+
+def test_emergency_stop_when_nothing_ran_is_not_put_on_the_next_request(files):
+    db, log = files
+    turn(db, at("10:00:30"), "later", rid="r2")
+    audit(log, {"ts": at("10:00:10"), "event": "emergency_stop", "cancelled_request": False})
+    entries = ActivityReader(db, log).day(DAY)
+    assert entries[0].said == "later" and entries[0].actions == [] and not entries[0].problem
+
+
+def test_emergency_stop_with_rid_joins_its_request(files):
+    db, log = files
+    turn(db, at("10:00:30"), "long one", reply="Stopped.", rid="r1", via="stop")
+    audit(log, {"ts": at("10:00:20"), "event": "emergency_stop", "cancelled_request": True, "rid": "r1"})
+    (e,) = ActivityReader(db, log).day(DAY)
+    assert e.actions[0].outcome == "stopped"

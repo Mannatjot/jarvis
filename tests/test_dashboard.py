@@ -110,10 +110,12 @@ def test_refresh_skips_when_unchanged(app, tmp_path):
 
 def test_working_card(app, tmp_path):
     d = dash(tmp_path, FakeReader([entry("10:00", "earlier")]))
+    d.show()
     d.set_working("open spotify")
     assert "Working on it…" in text(d.cards[0]) and "open spotify" in text(d.cards[0])
     d.set_working(None)
     assert all("Working on it…" not in text(c) for c in d.cards) and len(d.cards) == 1
+    d.hide()
 
 
 @pytest.mark.parametrize("chosen, shown, hidden", [
@@ -205,3 +207,40 @@ def test_esc_hides(app, tmp_path):
     d.show()
     QTest.keyClick(d, Qt.Key_Escape)
     assert not d.isVisible()
+
+
+# ---------------------------------------------------------------- final review fixes
+
+def test_long_summary_is_trimmed_until_expanded(app, tmp_path):
+    long = "Type this into Notepad: " + "x" * 480
+    d = dash(tmp_path, FakeReader([entry("10:00", "q", [act(summary=long)])]))
+    c = d.cards[0]
+    shown = [l.text() for l in c.findChildren(QLabel) if l.text().startswith("Type this")]
+    assert len(shown[0]) <= 90 and shown[0].endswith("…")
+    c.toggle()
+    shown = [l.text() for l in c.findChildren(QLabel) if l.text().startswith("Type this")]
+    assert shown[0] == long
+
+
+def test_no_rebuild_while_hidden(app, tmp_path):
+    d = dash(tmp_path, FakeReader([entry("10:00", "x")]))
+    d.hide()
+    calls = []
+    real = d._rebuild
+    d._rebuild = lambda: calls.append(1) or real()
+    d.set_working("open spotify")
+    d.set_working(None)
+    d.set_working("again")
+    assert calls == []
+    d.show()
+    assert calls == [1] and d.cards[0].entry is None
+    d.hide()
+
+
+def test_expanded_card_stays_open_when_new_data_arrives(app, tmp_path):
+    r = FakeReader([entry("10:00", "x", [act(detail="why it failed")])])
+    d = dash(tmp_path, r)
+    d.cards[0].toggle()
+    r.entries = [entry("11:00", "new one"), entry("10:00", "x", [act(detail="why it failed")])]
+    d.refresh(force=True)
+    assert not d.cards[0].expanded and d.cards[1].expanded and "why it failed" in text(d.cards[1])

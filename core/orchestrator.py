@@ -104,6 +104,7 @@ class Orchestrator:
                            on_event=on_event or (lambda kind, data: None))
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
+        self._rid = ""                        # the request running now (its actions carry this id)
         self._stopping = False
         self.stop_hooks: list = []          # e.g. stop speaking
 
@@ -160,7 +161,7 @@ class Orchestrator:
             self._stopping = False
             self.desktop.stop_event.clear()
             self._turn_tools, self._turn_saved = [], []
-            rid = new_rid()
+            rid = self._rid = new_rid()
             with request_scope(rid):            # the task copies it: every action it records carries rid
                 self._task = asyncio.ensure_future(self._route(text))
             try:
@@ -171,7 +172,7 @@ class Orchestrator:
                     raise                   # cancelled from outside (Ctrl+C, barge-in): pass it on
                 via, answer = "stop", "Stopped."
             finally:
-                self._task = None
+                self._task, self._rid = None, ""
             reply = Reply(answer, via, time.perf_counter() - t0)
             log.info("%s in %.2fs: %r -> %r", via, reply.seconds, text, answer)
             if self.memory and self.settings.memory.log_conversations:
@@ -288,7 +289,8 @@ class Orchestrator:
                 hook()
             except Exception:
                 log.exception("stop hook failed")
-        self.audit.record("emergency_stop", cancelled_request=running)
+        # recorded outside the request's context: name the request it stopped, so the dashboard shows it there
+        self.audit.record("emergency_stop", cancelled_request=running, **({"rid": self._rid} if running and self._rid else {}))
 
     async def _verify_typed(self, window: str | None, text: str) -> bool | None:
         """After typing: is the text visible in that window? None if it can't be read."""

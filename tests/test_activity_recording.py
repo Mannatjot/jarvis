@@ -103,3 +103,17 @@ def test_tests_never_write_real_audit(tmp_path):
     real = Settings()
     j = Orchestrator(real, FakeApprover(), helper=FakeHelper(), llm=FakeLLM())
     assert not j.audit.path.resolve().is_relative_to((real.paths.data / "audit").resolve())
+
+
+@pytest.mark.anyio
+async def test_emergency_stop_records_the_request_it_stopped(tmp_path):
+    import asyncio
+    j, _ = jarvis(tmp_path)
+    try:
+        j._task = asyncio.ensure_future(asyncio.sleep(10))
+        j._rid = "r9"
+        j.emergency_stop()
+        e = _entries(j.audit.path)[-1]
+        assert e["event"] == "emergency_stop" and e["rid"] == "r9" and e["cancelled_request"] is True
+    finally:
+        await j.aclose()

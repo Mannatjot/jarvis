@@ -40,6 +40,7 @@ class Action:
     rid: str = ""
     _guess: bool = field(default=False, repr=False)     # chosen_by was not recorded: may be a prefetch
     _prefetchable: bool = field(default=False, repr=False)
+    _by_time: bool = field(default=True, repr=False)     # may be matched to a request by time
 
 
 @dataclass
@@ -97,7 +98,10 @@ def _chosen(e: dict) -> tuple[str, bool]:
 
 def _action(e: dict, at: datetime) -> Action:
     if e.get("event") == "emergency_stop":
-        return Action(at, "emergency_stop", "Emergency stop", "stopped", "you", "Everything JARVIS was doing was stopped.")
+        a = Action(at, "emergency_stop", "Emergency stop", "stopped", "you", "Everything JARVIS was doing was stopped.",
+                   rid=str(e.get("rid", "")))
+        a._by_time = bool(e.get("cancelled_request"))     # nothing was running: it belongs to no request
+        return a
     chosen, guess = _chosen(e)
     detail = str(e.get("result", "")) if e.get("event") == "executed" else str(e.get("why", ""))
     tool = str(e.get("tool", ""))
@@ -262,9 +266,12 @@ class ActivityReader:
 
         orphans: list[Action] = []
         for a in actions:
-            home = by_rid.get(a.rid) if a.rid else None
-            if home is None:
+            if a.rid:                   # a request that logged no turn (cancelled from outside) stays apart
+                home = by_rid.get(a.rid)
+            elif a._by_time:            # older entries: the first turn logged soon after
                 home = next((t for t in turns if timedelta(0) <= t.at - a.at <= JOIN_WINDOW), None)
+            else:
+                home = None
             if home is None:
                 orphans.append(a)
             else:
