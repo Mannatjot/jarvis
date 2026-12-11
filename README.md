@@ -250,6 +250,31 @@ Settings are under `[ui]` (`hide_after`, `summon_hotkey`, `speak_typed_replies`,
 
 Cost while idle (orb hidden, quiet room): about 2 % of one CPU core and about 700 MB of memory (with the old openWakeWord engine it was 4.5 %, measured over 10 minutes). With the wake word off the microphone is closed. Drawing the orb costs 2–5 % of one core while it is on screen, on the CPU (no GPU).
 
+### Dashboard: what JARVIS did
+
+Open it from the tray menu (**Dashboard**), the **Dashboard** button in the chat panel, or
+`python main.py background --dashboard` (a shortcut can run that; if JARVIS is already running it just
+opens the window there).
+
+**Activity** shows one card per request for one day, newest first: what you said (mic = spoken,
+keyboard = typed), JARVIS's answer, and every action it took on your PC:
+
+- cyan ✓ done; gold ✓ done after you said yes or clicked the approval dialog
+- gold ✕ you said no or refused the click (your choice, not a problem)
+- orange ✕ failed or stopped; red ✕ blocked by the safety rules or rejected
+- **chosen by the AI** (gold): the AI picked that action itself. **from your question**: a search or
+  lookup JARVIS ran straight from your words. Nothing: your own direct command.
+
+Alerts from n8n (mail, reminders) are cards with a bell. Click a card for details (why something failed,
+the full answer). ‹ › or the arrow keys change the day, **Today** or Home goes back, **Problems only**
+shows just what failed, was blocked, was rejected or was stopped. While a request runs, a "Working on it…"
+card sits at the top.
+
+It only shows: nothing in it can run, undo or delete anything. It reads `data/memory.db` (read-only) and
+`data/audit/audit.jsonl`, and only while it is open; it costs nothing when closed. The action log before
+11 December 2026 was mixed with test runs and is kept as `data/audit/audit-before-dashboard.jsonl`.
+Memory, Permissions and Settings screens come next.
+
 ### Game mode
 
 Qwen needs about 4 GB of the RTX 4050's 6 GB of graphics memory. During a game that memory belongs to the game: in a GTA session Qwen took it, the game stuttered and Qwen took 47 s to answer. So while a full-screen app without a title bar is in front (a game, a full-screen video; checked every 2 seconds):
@@ -345,10 +370,12 @@ ui/bridge.py                  Qt signals from the assistant to the screen
 ui/approver.py                Yes/No questions on screen and by voice
 ui/avatar.py                  the animated orb (QPainter, CPU only)
 ui/bubble.py, ui/panel.py     the reply bubble and the compact panel
+ui/dashboard.py               the dashboard window and its Activity screen
+ui/activity.py                reads what JARVIS did (conversations + action log) for the dashboard
 ui/hud.py, ui/theme.py        shared colours, fonts, card shape and icons
-ui/single_instance.py         one copy at a time; show/quit messages over a local pipe
+ui/single_instance.py         one copy at a time; show/dashboard/quit messages over a local pipe
 ui/startup.py                 the Startup folder shortcut
-ui/autohide.py, ui/ui_state.py  when the orb hides; where it was left
+ui/autohide.py, ui/ui_state.py  when the orb hides; where the orb and dashboard were left
 tests/                        unit tests + live tests (-m live); tests/web has the local test shop pages
 legacy_web/             the previous Chrome/PowerShell Jarvis (still the installed one)
 docs/                   assessment and plan

@@ -93,6 +93,7 @@ class JarvisApp(QObject):
         self._placed = False
         self._mic_problem = ""
         self._hotkey = None
+        self.dashboard = None                # made the first time it is opened
 
     # ---------------------------------------------------------------- building
 
@@ -122,6 +123,7 @@ class JarvisApp(QObject):
         self.panel.stop_clicked.connect(self.backend.stop)
         self.panel.mic_clicked.connect(self.summon)
         self.panel.answered.connect(self.backend.answer)
+        self.panel.dashboard_clicked.connect(self.show_dashboard)
         self.bubble.answered.connect(self.backend.answer)
         self.summon_requested.connect(self.summon)
 
@@ -141,6 +143,7 @@ class JarvisApp(QObject):
         self.tray_menu = QMenu()
         m = self.tray_menu
         m.addAction("Show JARVIS", self.show_panel)
+        m.addAction("Dashboard", self.show_dashboard)
         m.addSeparator()
         wake = m.addAction("Wake word")
         wake.setCheckable(True)
@@ -220,6 +223,25 @@ class JarvisApp(QObject):
         self.bubble.hide()
         self.panel.open_near(self.orb.geometry(), self.work_area())
 
+    def show_dashboard(self) -> None:
+        if self.dashboard is None:
+            from ui.activity import ActivityReader
+            from ui.dashboard import Dashboard
+            s = self.settings
+            memory = s.memory.path(s.paths.root, s.paths.data)
+            reader = ActivityReader(memory, s.paths.data / "audit" / "audit.jsonl")
+            self.dashboard = Dashboard(reader, s.paths.data / "ui_state.json")
+            self._show_working()
+        self.dashboard.show_day(self.dashboard.today())
+        self.dashboard.show()
+        self.dashboard.raise_()
+        self.dashboard.activateWindow()
+
+    def _show_working(self) -> None:
+        if self.dashboard is not None:
+            busy = self.state in ("thinking", "executing")
+            self.dashboard.set_working((self._heard or self._detail or "…") if busy else None)
+
     def toggle_panel(self) -> None:
         if self.panel.isVisible():
             self.panel.hide()
@@ -247,6 +269,7 @@ class JarvisApp(QObject):
         self.orb.set_state(state, detail)
         self.bubble.show_status(state, detail)
         self.panel.set_status(state, detail)
+        self._show_working()
         if state in ACTIVE:
             self._show_orb()
             self._show_bubble()
@@ -262,6 +285,8 @@ class JarvisApp(QObject):
         self.bubble.show_text(heard=self._heard, reply=text)
         self.panel.add_exchange(self._heard, text)
         self._heard = ""
+        if self.dashboard is not None and self.dashboard.isVisible():
+            self.dashboard.refresh(force=True)
         self._place_bubble()
 
     def _on_notice(self, text: str) -> None:
@@ -353,14 +378,14 @@ class JarvisApp(QObject):
 
     # ---------------------------------------------------------------- running
 
-    def run(self, after_restart: bool = False) -> int:
+    def run(self, after_restart: bool = False, dashboard: bool = False) -> int:
         app = QApplication.instance() or QApplication(sys.argv)
         app.setQuitOnLastWindowClosed(False)
         app.setApplicationName("JARVIS")
         deadline = time.monotonic() + (10 if after_restart else 0)
         while not single_instance.acquire():
             if time.monotonic() >= deadline:
-                single_instance.notify_running()           # already running: show that one instead
+                single_instance.notify_running(message="dashboard" if dashboard else "show")   # show that one
                 return 0
             time.sleep(0.3)
         try:
@@ -368,10 +393,13 @@ class JarvisApp(QObject):
             self._server = single_instance.ShowServer()
             self._server.show_requested.connect(self.show_panel)
             self._server.quit_requested.connect(self.quit)          # main.py background --quit, tests
+            self._server.dashboard_requested.connect(self.show_dashboard)   # main.py background --dashboard
             self.backend.start()
             self._show_orb()                               # a short hello, so you know it started
             self.bubble.show_status("idle", self.hello_text())
             self._show_bubble()
+            if dashboard:
+                self.show_dashboard()
             return app.exec()
         finally:
             single_instance.release()

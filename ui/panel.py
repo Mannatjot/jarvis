@@ -38,6 +38,9 @@ QPushButton#stop {{ background: rgba(255,90,74,0.1); border: 1px solid rgba(255,
 QPushButton#stop:hover {{ background: rgba(255,90,74,0.28); }}
 QPushButton#close {{ background: transparent; border: none; color: {theme.DIM.name()}; font-size: 15pt; }}
 QPushButton#close:hover {{ color: {theme.TEXT.name()}; }}
+QPushButton#link {{ background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 8px;
+                    color: {theme.DIM.name()}; }}
+QPushButton#link:hover {{ color: {theme.ICE.name()}; border-color: {theme.LINE.name()}; }}
 QPushButton#yes {{ background: rgba(46,197,255,0.18); border: 1px solid {theme.ELECTRIC.name()}; color: {theme.ICE.name()};
                    border-radius: 6px; padding: 5px 18px; font-weight: 600; }}
 QPushButton#no {{ background: rgba(255,255,255,0.04); border: 1px solid {theme.LINE.name()}; color: {theme.TEXT.name()};
@@ -63,6 +66,7 @@ class Panel(QWidget):
     submitted = Signal(str)
     stop_clicked = Signal()
     mic_clicked = Signal()
+    dashboard_clicked = Signal()
     answered = Signal(int, bool)
 
     def __init__(self):
@@ -83,9 +87,13 @@ class Panel(QWidget):
         close.setToolTip("Close (Esc). JARVIS keeps running.")
         close.setAccessibleName("Close the panel")
         close.clicked.connect(self.hide)
+        self.dashboard_button = QPushButton("Dashboard", objectName="link")
+        self.dashboard_button.setToolTip("See everything JARVIS did")
+        self.dashboard_button.clicked.connect(self.dashboard_clicked)
         header = QHBoxLayout()
         header.addWidget(wordmark)
         header.addStretch(1)
+        header.addWidget(self.dashboard_button)
         header.addWidget(close)
 
         # live status

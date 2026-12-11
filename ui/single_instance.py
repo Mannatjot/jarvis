@@ -57,6 +57,7 @@ def notify_running(server: str = SERVER, timeout_ms: int = 1500, message: str = 
 class ShowServer(QObject):
     show_requested = Signal()
     quit_requested = Signal()
+    dashboard_requested = Signal()
 
     def __init__(self, name: str = SERVER):
         super().__init__()
@@ -83,6 +84,8 @@ class ShowServer(QObject):
         sock.disconnectFromServer()                        # tells the sender it was heard
         if b"quit" in data:
             self.quit_requested.emit()
+        elif b"dashboard" in data:
+            self.dashboard_requested.emit()
         elif b"show" in data:
             self.show_requested.emit()
 

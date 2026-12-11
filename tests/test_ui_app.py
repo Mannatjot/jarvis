@@ -84,6 +84,17 @@ def test_show_request_reaches_the_running_copy(app):
     assert single_instance.notify_running(f"jarvis-none-{uuid.uuid4().hex}") is False
 
 
+def test_dashboard_request_reaches_the_running_copy(app):
+    server_name = f"jarvis-test-{uuid.uuid4().hex}"
+    server = single_instance.ShowServer(server_name)
+    shown, dash = [], []
+    server.show_requested.connect(lambda: shown.append(1))
+    server.dashboard_requested.connect(lambda: dash.append(1))
+    assert _send_from_another_process(app, server_name, "dashboard", dash) == "True"
+    assert dash == [1] and shown == []
+    server.close()
+
+
 def test_quit_request_reaches_the_running_copy(app):
     server_name = f"jarvis-test-{uuid.uuid4().hex}"
     server = single_instance.ShowServer(server_name)
@@ -153,7 +164,7 @@ def names(calls):
 def test_tray_menu_items(app, tmp_path):
     j, _ = make_app(tmp_path)
     labels = [a.text() for a in j.tray_menu.actions() if not a.isSeparator()]
-    assert labels == ["Show JARVIS", "Wake word", "Microphone", "Start with Windows", "Restart", "Quit"]
+    assert labels == ["Show JARVIS", "Dashboard", "Wake word", "Microphone", "Start with Windows", "Restart", "Quit"]
 
 
 def test_app_closing_orb_keeps_backend(app, tmp_path):
@@ -239,3 +250,55 @@ def test_start_with_windows_asks_about_the_old_jarvis(app, tmp_path):
     j.action("Start with Windows").trigger()
     assert startup.is_enabled(tmp_path / "Startup") and len(asked) == 1
     assert (tmp_path / "Startup" / "Jarvis.lnk").exists()       # the user said no: left alone
+
+
+# ---------------------------------------------------------------- the dashboard
+
+def test_dashboard_created_lazily(app, tmp_path):
+    from ui.dashboard import Dashboard
+    j, _ = make_app(tmp_path)
+    assert j.dashboard is None
+    j.action("Dashboard").trigger()
+    assert isinstance(j.dashboard, Dashboard) and j.dashboard.isVisible()
+    first = j.dashboard
+    j.dashboard.hide()
+    j.show_dashboard()
+    assert j.dashboard is first and first.isVisible()
+    assert first.reader.audit_path == tmp_path / "audit" / "audit.jsonl"
+    first.hide()
+
+
+def test_working_and_reply_reach_dashboard(app, tmp_path):
+    j, _ = make_app(tmp_path)
+    j.bridge.state.emit("thinking", "open spotify")          # before it exists: nothing to do
+    j.show_dashboard()
+    j.bridge.state.emit("thinking", "open spotify")
+    assert j.dashboard.cards[0].entry is None and "open spotify" in j.dashboard.cards[0].accessibleName()
+    j.bridge.state.emit("idle", "")
+    assert all(c.entry is not None for c in j.dashboard.cards)
+    calls = []
+    j.dashboard.refresh = lambda force=False: calls.append(force)
+    j.bridge.reply.emit("Opened Spotify.")
+    assert calls == [True]
+    j.dashboard.hide()
+    j.bridge.reply.emit("Again.")
+    assert calls == [True]                                      # hidden: no reading
+    j.dashboard.hide()
+
+
+def test_panel_dashboard_button(app, tmp_path):
+    j, _ = make_app(tmp_path)
+    j.panel.dashboard_button.click()
+    assert j.dashboard is not None and j.dashboard.isVisible()
+    j.dashboard.hide()
+
+
+def test_second_copy_asks_the_first_for_the_dashboard(app, tmp_path, monkeypatch):
+    from ui.app import JarvisApp
+    sent = []
+    monkeypatch.setattr(single_instance, "acquire", lambda *a: False)
+    monkeypatch.setattr(single_instance, "notify_running", lambda *a, **k: sent.append(k.get("message", "show")) or True)
+    s = Settings(paths=Paths(data=tmp_path, logs=tmp_path))
+    assert JarvisApp(s, hotkeys=False).run(dashboard=True) == 0
+    assert JarvisApp(s, hotkeys=False).run() == 0
+    assert sent == ["dashboard", "show"]

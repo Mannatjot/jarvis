@@ -371,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("words", nargs="*", help="for memory: list | forget N | change N text | history [day]")
     parser.add_argument("--after-restart", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--quit", action="store_true", help="with background: stop the running JARVIS")
+    parser.add_argument("--dashboard", action="store_true", help="with background: open the dashboard")
     parser.add_argument("--seconds", type=float, default=None, help="how long the mic check (10) or avatar demo runs")
     args = parser.parse_args(argv)
 
@@ -402,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "background":
         from ui.app import JarvisApp
         try:
-            return JarvisApp(settings).run(after_restart=args.after_restart)
+            return JarvisApp(settings).run(after_restart=args.after_restart, dashboard=args.dashboard)
         except Exception:
             log.exception("the floating JARVIS stopped")
             return 1
