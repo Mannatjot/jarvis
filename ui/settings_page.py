@@ -116,10 +116,37 @@ def run_n8n_setup() -> tuple[bool, str]:
         log.warning("n8n setup failed: %s", e)
         return False, "n8n could not be updated."
     if done.returncode == 0:
-        return True, "n8n updated."
+        phone = next((x.strip() for x in (done.stdout or "").splitlines() if x.strip().startswith("Phone:")), "")
+        return True, f"n8n updated. {phone}".strip()
     lines = [x.strip() for x in ((done.stdout or "") + "\n" + (done.stderr or "")).splitlines() if x.strip()]
     log.warning("n8n setup exited %s: %s", done.returncode, lines[-3:])
     return False, lines[-1] if lines else "n8n could not be updated."
+
+
+class _Combo(QComboBox):
+    """Scrolling the page over it scrolls the page; it never changes (and saves) a setting by accident."""
+
+    def wheelEvent(self, event) -> None:
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+class _Spin(QSpinBox):
+    def wheelEvent(self, event) -> None:
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+class _DSpin(QDoubleSpinBox):
+    def wheelEvent(self, event) -> None:
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 _STYLE = f"""
@@ -151,7 +178,9 @@ class SettingsPage(QWidget):
         self._load = load
         self._n8n_setup = n8n_setup
         self._busy = False
+        self._changed_while_busy = False       # an n8n setting saved while the update ran: it needs another
         self._loading = False
+        self._broken = False                   # the settings file doesn't load: nothing is saved
         self.current: Settings = Settings()
         self.controls: dict[str, QWidget] = {}
         self.errors: dict[str, QLabel] = {}
@@ -203,6 +232,7 @@ class SettingsPage(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        self._body = body
         self.reload()
 
     # ---------------------------------------------------------------- building
@@ -229,12 +259,14 @@ class SettingsPage(QWidget):
             name = QLabel(f.label)
             name.setFont(font(BODY, 10))
             if f.kind == "choice":
-                w = QComboBox()
+                w = _Combo()
+                w.setFocusPolicy(Qt.StrongFocus)
                 for label, value in f.choices:
                     w.addItem(label, value)
                 w.currentIndexChanged.connect(lambda _=0, f=f: self._changed(f))
             elif f.kind == "number":
-                w = QSpinBox() if f.step >= 1 and float(f.low).is_integer() and f.key != "tts_speed" else QDoubleSpinBox()
+                w = _Spin() if f.step >= 1 and float(f.low).is_integer() and f.key != "tts_speed" else _DSpin()
+                w.setFocusPolicy(Qt.StrongFocus)
                 if isinstance(w, QDoubleSpinBox):
                     w.setDecimals(1)
                 w.setRange(f.low, f.high)
@@ -271,12 +303,17 @@ class SettingsPage(QWidget):
     def _read(self) -> Settings:
         try:
             s = self._load()
+            self._broken = False
             self.problem_label.hide()
-            return s
         except SettingsError as e:
-            self.problem_label.setText(f"Your settings file has a mistake, so this shows the defaults: {e}")
+            # JARVIS couldn't start with this file either: no saving and no Restart until it is fixed
+            self._broken = True
+            self.problem_label.setText(f"Your settings file has a mistake. Fix it first in {self.local_file.name} "
+                                       f"(then come back here); JARVIS can't restart with it. {e}")
             self.problem_label.show()
-            return load_settings(DEFAULT_FILE, self.local_file.with_name("__none__.toml"))
+            s = load_settings(DEFAULT_FILE, self.local_file.with_name("__none__.toml"))
+        self._body.setEnabled(not self._broken)
+        return s
 
     def _value_in(self, s: Settings, f: Field):
         if f.section == "startup":
@@ -354,11 +391,24 @@ class SettingsPage(QWidget):
             return
         err.hide()
         value = getattr(checked, f.key)
+        old = self.local_file.read_bytes() if self.local_file.exists() else None
         try:
             set_local(f.section, f.key, value, self.local_file)
-        except OSError as e:
-            err.setText(f"Couldn't save: {e}")
+            self._load()                       # the whole file must still load, or JARVIS won't start
+        except (OSError, SettingsError) as e:
+            if old is not None:
+                self.local_file.write_bytes(old)
+            elif self.local_file.exists():
+                self.local_file.unlink()           # it didn't exist before this save
+            log.warning("setting %s not saved: %s", f.id, e)
+            err.setText("Not saved: the settings file has a line this change can't be combined with. "
+                        f"Nothing was changed. ({e})")
             err.show()
+            self._loading = True
+            try:
+                self._show(f, self._value_in(self.current, f))
+            finally:
+                self._loading = False
             return
         self.current = self.current.model_copy(update={f.section: checked})
         if f.applies == "now":
@@ -368,12 +418,18 @@ class SettingsPage(QWidget):
                 self.actions.set_mic(value)
             elif f.key == "hide_after":
                 self.actions.set_hide_after(float(value))
-        elif f.applies == "n8n" and not self._busy:
-            self.n8n_label.setText("Saved. n8n needs updating to use it.")
-            self.n8n_bar.show()
+        elif f.applies == "n8n":
+            if self._busy:
+                self._changed_while_busy = True
+            else:
+                self.n8n_label.setText("Saved. n8n needs updating to use it.")
+                self.n8n_bar.show()
         self._update_restart_bar()
 
     def _update_restart_bar(self) -> None:
+        if self._broken:
+            self.restart_bar.hide()
+            return
         running = self.actions.running()
         waiting = [f.label for f in FIELDS if f.applies == "restart"
                    and self._value_in(self.current, f) != self._value_in(running, f)]
@@ -386,6 +442,7 @@ class SettingsPage(QWidget):
         if self._busy:
             return
         self._busy = True
+        self._changed_while_busy = False
         self.n8n_button.setEnabled(False)
         self.n8n_label.setText("Updating n8n…")
         self.n8n_bar.show()
@@ -403,4 +460,6 @@ class SettingsPage(QWidget):
     def _n8n_finished(self, ok: bool, message: str) -> None:
         self._busy = False
         self.n8n_button.setEnabled(True)
+        if self._changed_while_busy:            # the script had already read the settings
+            message = f"{message} Saved since: n8n needs updating again to use your newest changes."
         self.n8n_label.setText(message)

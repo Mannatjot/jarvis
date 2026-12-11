@@ -202,3 +202,59 @@ def test_run_n8n_setup_hidden(monkeypatch):
     assert not str(seen["args"][0]).lower().endswith("pythonw.exe")
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout="Ping: ok\n"))
     assert run_n8n_setup() == (True, "n8n updated.")
+
+
+# ---------------------------------------------------------------- final review fixes
+
+def test_scrolling_over_a_control_changes_nothing(app, tmp_path):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    p, a, local = page(tmp_path)
+    for key in ("voice.input_device", "browser.browser", "ui.hide_after"):
+        w = p.controls[key]
+        before = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                         Qt.NoScrollPhase, False)
+        QApplication.sendEvent(w, ev)
+        after = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+        assert after == before, key
+    assert a.calls == [] and not local.exists()
+
+
+def test_broken_file_offers_no_restart_and_no_saving(app, tmp_path):
+    p, a, local = page(tmp_path, "[voice\nearcons = maybe\n", actions=Actions(running=Settings(
+        voice=Settings().voice.model_copy(update={"whisper_model": "base"}))))
+    assert "fix" in p.problem_label.text().lower()
+    assert not p.restart_bar.isVisibleTo(p) and not p.controls["voice.earcons"].isEnabled()
+
+
+def test_saving_never_leaves_a_file_that_cannot_load(app, tmp_path):
+    text = "voice.earcons = true\n"
+    p, _, local = page(tmp_path, text)
+    p.controls["voice.earcons"].click()
+    assert local.read_text(encoding="utf-8") == text and p.errors["voice.earcons"].isVisibleTo(p)
+
+
+def test_file_not_in_utf8_is_reported(app, tmp_path):
+    local = tmp_path / "local_settings.toml"
+    local.write_bytes('[n8n]\nhome_place = "S\xe3o Paulo"\n'.encode("cp1252"))
+    p, _, _ = page(tmp_path)
+    assert p.problem_label.isVisibleTo(p)
+
+
+def test_change_during_n8n_update_asks_for_another(app, tmp_path):
+    go = threading.Event()
+    p, _, _ = page(tmp_path, setup=lambda: go.wait(5) and (True, "n8n updated."))
+    p.controls["n8n.mail_alerts"].click()
+    p.n8n_button.click()
+    p.controls["n8n.phone"].click()
+    go.set()
+    assert wait(app, lambda: p.n8n_button.isEnabled())
+    assert "needs updating" in p.n8n_label.text()
+
+
+def test_phone_topic_is_shown(monkeypatch):
+    out = "Home: Springfield\nPhone: install the free ntfy app and subscribe to the topic jarvis-abc (it is also in x).\nPing: ok\n"
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=out))
+    ok, message = run_n8n_setup()
+    assert ok and message.startswith("n8n updated.") and "jarvis-abc" in message

@@ -239,11 +239,12 @@ class JarvisApp(QObject):
             s = self.settings
             memory = s.memory.path(s.paths.root, s.paths.data)
             reader = ActivityReader(memory, s.paths.data / "audit" / "audit.jsonl")
-            self.dashboard = Dashboard(reader, s.paths.data / "ui_state.json")
             from config.settings import DEFAULT_FILE, load_settings
+            dashboard = Dashboard(reader, s.paths.data / "ui_state.json")
             self.settings_page = SettingsPage(self, self.local_file,
                                               load=lambda: load_settings(DEFAULT_FILE, self.local_file))
-            self.dashboard.add_section("Settings", self.settings_page, glyph("settings", 16, theme.ELECTRIC))
+            dashboard.add_section("Settings", self.settings_page, glyph("settings", 16, theme.ELECTRIC))
+            self.dashboard = dashboard             # only once complete: a failure here is retried next time
             self._show_working()
         self.dashboard.show_section(section)
         if section == "Activity":

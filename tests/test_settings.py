@@ -67,3 +67,12 @@ def test_remote_url_rejected_unless_allowed():
 def test_garbage_url_rejected():
     with pytest.raises(ValidationError):
         OllamaSettings(url="ftp://127.0.0.1")
+
+
+def test_settings_file_not_in_utf8_is_a_settings_error(tmp_path):
+    import pytest as _pytest
+    from config.settings import DEFAULT_FILE, SettingsError, load_settings
+    bad = tmp_path / "local.toml"
+    bad.write_bytes('[n8n]\nhome_place = "S\xe3o"\n'.encode("cp1252"))
+    with _pytest.raises(SettingsError):
+        load_settings(DEFAULT_FILE, bad)

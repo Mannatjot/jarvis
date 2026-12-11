@@ -230,7 +230,10 @@ def _read(path: Path) -> dict:
     if not path.exists():
         return {}
     # utf-8-sig: accept files saved with a byte-order mark (PowerShell, some editors)
-    text = path.read_text(encoding="utf-8-sig")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:     # e.g. saved as ANSI by an old editor
+        raise SettingsError(f"{path} can't be read (save it as UTF-8): {e}") from e
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
