@@ -389,3 +389,62 @@ async def test_a_command_the_ai_makes_needs_a_click_and_cannot_replace_yours(tmp
     assert not r.ok and store.command("cancel shutdown").text == "cancel the shutdown"
     r = await reg.execute("add_command", {"phrase": "good night", "does": "lock the pc"}, "user")
     assert r.ok and not approver.asked[1:]
+
+
+# ---------------------------------------------------------------- the browser never lands on a home page by redirect
+
+class _Req:
+    def __init__(self, url, kind="document"):
+        self.url, self.resource_type = url, kind
+
+
+class _Route:
+    def __init__(self, url, kind="document"):
+        self.request = _Req(url, kind)
+        self.done = None
+
+    async def abort(self, *a):
+        self.done = "abort"
+
+    async def continue_(self, *a, **k):
+        self.done = "continue"
+
+
+@pytest.mark.parametrize("url,kind,expected", [
+    ("http://192.168.1.1/admin", "document", "abort"), ("http://2130706433:5678/", "document", "abort"),
+    ("https://example.com/", "document", "continue"), ("http://192.168.1.1/logo.png", "image", "continue"),
+])
+async def test_redirects_to_this_pc_or_the_home_network_are_stopped(tmp_path, monkeypatch, url, kind, expected):
+    import socket
+    from tools.browser_backend import BrowserBackend
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    b = BrowserBackend(tmp_path / "p", tmp_path / "d", block_private=True)
+    route = _Route(url, kind)
+    await b._guard(route)
+    assert route.done == expected
+    assert (url in b.blocked) is (expected == "abort")
+
+
+async def test_an_approved_click_never_lands_in_another_window(tmp_path, monkeypatch):
+    from tests import test_desktop as td
+    from tools.desktop_backend import Control, WinInfo
+    other = WinInfo(6, "Transfer money - Bank", "brave", 20)
+    monkeypatch.setitem(td.CONTROLS, 6, [Control("Save", "Button")])
+    desk = td.FakeDesk(wins=(td.NOTEPAD, other))
+
+    class Switcher(FakeApprover):
+        async def confirm(self, question):
+            desk.wins = [other, td.NOTEPAD]               # while you answer, another window comes to the front
+            return await super().confirm(question)
+
+    reg, desk, approver = td.make(desk, Switcher(), tmp_path)
+    r = await reg.execute("click_control", {"name": "Save"}, "user")
+    assert approver.asked and not r.ok and desk.clicks == []
+    assert "changed" in r.message.lower()
+
+
+async def test_an_approved_click_in_the_same_window_still_works(tmp_path):
+    from tests import test_desktop as td
+    reg, desk, approver = td.make(td.FakeDesk(), FakeApprover(), tmp_path)
+    r = await reg.execute("click_control", {"name": "Save"}, "user")
+    assert approver.asked and r.ok and desk.clicks

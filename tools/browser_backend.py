@@ -169,7 +169,7 @@ _MAIN_TEXT_JS = r"""
 
 class BrowserBackend:
     def __init__(self, profile_dir: Path, downloads_dir: Path, *, browser: str = "brave", executable: str = "",
-                 headless: bool = False, nav_timeout: float = 25.0):
+                 headless: bool = False, nav_timeout: float = 25.0, block_private: bool = False):
         self.profile_dir, self.downloads_dir = profile_dir, downloads_dir
         self.browser, self.executable, self.headless = browser, executable, headless
         self.using = ""                      # which browser actually started
@@ -180,6 +180,9 @@ class BrowserBackend:
         self._lock = asyncio.Lock()
         self._allow_download = False
         self.cancelled_downloads: list[str] = []
+        # pages on this PC or the home network are never loaded, even when a site redirects there
+        self.block_private = block_private
+        self.blocked: list[str] = []
 
     # ------------------------------------------------------------ lifecycle
 
@@ -205,11 +208,24 @@ class BrowserBackend:
         log.info("browser started: %s (%s)", name, how)
         self._ctx.set_default_navigation_timeout(self.nav_timeout_ms)
         self._ctx.set_default_timeout(10000)
+        if self.block_private:
+            await self._ctx.route("**/*", self._guard)
         self._ctx.on("page", self._on_page)
         for p in self._ctx.pages:
             self._watch(p)
         self._page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
         return self._page
+
+    async def _guard(self, route) -> None:
+        """Every page load (a link, a redirect, a script): refused if it would land on this PC or the home
+        network. Pictures, scripts and the rest load as usual."""
+        req = route.request
+        if req.resource_type == "document" and await asyncio.to_thread(is_private_url, req.url):
+            self.blocked.append(req.url)
+            log.info("blocked a page on this PC or the home network: %s", req.url)
+            await route.abort("blockedbyclient")
+            return
+        await route.continue_()
 
     def _on_page(self, page) -> None:
         self._watch(page)

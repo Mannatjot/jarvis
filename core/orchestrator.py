@@ -68,7 +68,7 @@ class Orchestrator:
         bs = settings.browser
         self.browser = browser or BrowserBackend(           # Chrome starts on first use, not here
             bs.profile_path(settings.paths.root), bs.downloads_path(), browser=bs.browser, executable=bs.executable,
-            headless=not bs.show_window, nav_timeout=bs.nav_timeout)
+            headless=not bs.show_window, nav_timeout=bs.nav_timeout, block_private=not bs.allow_local_pages)
         ss = settings.search
         self.searx = SearxClient(ss.url, timeout=ss.timeout) if ss.engine == "searxng" else None
         self.registry.register_all(build_browser_tools(self.browser, max_chars=bs.max_read_chars,

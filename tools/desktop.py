@@ -174,10 +174,14 @@ def build_desktop_tools(desk: DesktopBackend) -> list[Tool]:
 
     # ---------------- act
 
+    # the window each click was checked (and approved) for: the click goes there or nowhere
+    checked: dict[tuple, int] = {}
+
     async def click_check(a: ClickArgs) -> tuple[Risk, str] | None:
         w = await target(a.window)
         if not w:
             return None                                   # the handler says it isn't open
+        checked[(a.window, a.name, a.button)] = w.handle
         if protected(w, desk.own_pid):
             return Risk.FORBIDDEN, f"“{w.title}” is a protected window (JARVIS itself or a security prompt)."
         if w.process in TERMINALS:
@@ -196,6 +200,10 @@ def build_desktop_tools(desk: DesktopBackend) -> list[Tool]:
         w = await target(a.window)
         if not w:
             return missing(a.window)
+        was = checked.pop((a.window, a.name, a.button), None)
+        if was is not None and was != w.handle:
+            return ToolResult(False, f"The window changed while I waited ({w.title} is in front now), "
+                                     "so I didn't click anything.")
         r = await desk.click(w, a.name, {"left": "click", "double": "double", "right": "right"}[a.button])
         if r.control is None:
             hint = f" I can see: {', '.join(r.candidates)}." if r.candidates else ""
