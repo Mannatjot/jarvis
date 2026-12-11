@@ -21,7 +21,7 @@ def make(tmp_path, answer=True, enabled=True, fill=True):
     store = MemoryStore(db)
     if fill:
         store.add("I like jazz", "preference")
-        store.add("My sister is called Asha", "fact", source="llm")
+        store.add("My sister is called Asha", "fact", source="ai")
         store.add("Finishing the thesis this month", "task")
         store.save_place("projects", r"E:\Projects")
         store.add_command("good night", "turn the volume to 10 and lock the PC")
@@ -162,3 +162,54 @@ def test_reload_shows_new_items(app, tmp_path):
     store.add("I drink tea", "preference")
     p.reload()
     assert "I drink tea" in texts(p)
+
+
+# ---------------------------------------------------------------- final review fixes
+
+def test_items_the_ai_saved_say_so(app, tmp_path):
+    db = tmp_path / "memory.db"
+    store = MemoryStore(db)
+    store.add("I like tea", "preference", source="ai")            # what tools/memory_tools.py stores
+    store.save_place("music", r"D:\Music", source="ai")
+    p = MemoryPage(lambda: MemoryStore(db), True, lambda q: True)
+    assert all("noticed by the AI" in texts(r) for r in p.rows.values())
+
+
+def test_too_long_is_refused_not_cut(app, tmp_path):
+    p, store, _ = make(tmp_path)
+    row = next(r for r in p.rows.values() if "jazz" in r.text_label.text())
+    row.start_edit()
+    row.editor.setText("a" * 600)
+    row.save_button.click()
+    assert store.get(row.item_id).text == "I like jazz" and "too long" in row.error.text()
+    p.add_text.setText("b" * 600)
+    p.add_button.click()
+    assert "too long" in p.add_error.text() and not any("bbb" in i.text for i in store.items())
+
+
+@pytest.mark.parametrize("action", ["edit", "forget", "add"])
+def test_database_errors_are_shown(app, tmp_path, monkeypatch, action):
+    import sqlite3
+    p, store, _ = make(tmp_path)
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    for name in ("update", "remove", "add"):
+        monkeypatch.setattr(p.store, name, locked)
+    row = next(r for r in p.rows.values() if "jazz" in r.text_label.text())
+    if action == "edit":
+        row.start_edit()
+        row.editor.setText("I like rock")
+        row.save_button.click()
+    elif action == "forget":
+        row.forget_button.click()
+    else:
+        p.add_text.setText("I like tea")
+        p.add_button.click()
+    assert "couldn't" in p.notice_label.text().lower() and "locked" in p.notice_label.text()
+
+
+def test_memory_off_message_points_to_the_file(app, tmp_path):
+    p = MemoryPage(lambda: None, False, lambda q: True)
+    assert "local_settings.toml" in p.off_label.text() and "Settings," not in p.off_label.text()

@@ -8,6 +8,7 @@ additions go through MemoryStore, so its checks apply (no passwords or codes, no
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
@@ -63,9 +64,10 @@ class MemoryRow(QFrame):
         self.text_label.setTextFormat(Qt.PlainText)
         self.text_label.setWordWrap(True)
         self.text_label.setFont(font(BODY, 10))
-        who = QLabel("noticed by the AI" if it.source == "llm" else "from you", objectName="ai" if it.source == "llm" else "help")
+        by_ai = it.source in ("ai", "llm")        # tools/memory_tools.py saves the AI's as "ai"
+        who = QLabel("noticed by the AI" if by_ai else "from you", objectName="ai" if by_ai else "help")
         who.setFont(font(BODY, 9))
-        who.setToolTip("Saved after you said yes" if it.source == "llm" else "You told JARVIS")
+        who.setToolTip("Saved after you said yes" if by_ai else "You told JARVIS")
         when = QLabel((it.updated or it.created)[:10], objectName="help")
         when.setFont(font(BODY, 9))
         self.edit_button = QPushButton("Edit", objectName="small")
@@ -82,7 +84,6 @@ class MemoryRow(QFrame):
         edit = QHBoxLayout()
         edit.setSpacing(8)
         self.editor = QLineEdit()
-        self.editor.setMaxLength(MemoryStore.MAX_TEXT)
         self.save_button = QPushButton("Save", objectName="small")
         self.cancel_button = QPushButton("Cancel", objectName="small")
         edit.addWidget(self.editor, 1)
@@ -143,8 +144,8 @@ class MemoryPage(QWidget):
         intro.setWordWrap(True)
         intro.setFont(font(BODY, 9.5))
         outer.addWidget(intro)
-        self.off_label = QLabel("Memory is switched off (Settings, or [memory] enabled in the settings file).",
-                                objectName="problem")
+        self.off_label = QLabel("Memory is switched off: enabled = false under [memory] in "
+                                "config/local_settings.toml.", objectName="problem")
         self.off_label.hide()
         outer.addWidget(self.off_label)
         self.search = QLineEdit()
@@ -185,7 +186,6 @@ class MemoryPage(QWidget):
             self.add_kind.addItem(label, kind)
         self.add_text = QLineEdit()
         self.add_text.setPlaceholderText("Something JARVIS should remember, in your own words")
-        self.add_text.setMaxLength(MemoryStore.MAX_TEXT)
         self.add_button = QPushButton("Add")
         self.add_button.clicked.connect(self._add)
         self.add_text.returnPressed.connect(self._add)
@@ -263,6 +263,9 @@ class MemoryPage(QWidget):
         text = row.editor.text()
         try:
             self.store.update(row.item_id, text)
+        except sqlite3.Error as e:                 # locked for too long, read-only, damaged: say so
+            self._note(f"Couldn't save the change: {e}")
+            return
         except MemoryRefused as e:
             if self.store.get(row.item_id) is None:            # forgotten meanwhile (by voice)
                 self._note("That was already forgotten, so there was nothing to change.")
@@ -278,7 +281,12 @@ class MemoryPage(QWidget):
         shown = _shown(row.item)
         if not self.ask(f"Forget “{shown}”?\n\nThis can't be undone."):
             return
-        if self.store.remove(row.item_id) is None:
+        try:
+            gone = self.store.remove(row.item_id)
+        except sqlite3.Error as e:
+            self._note(f"Couldn't forget it: {e}")
+            return
+        if gone is None:
             self._note("That was already forgotten.")
         else:
             self._note(f"Forgotten: {shown}")
@@ -290,6 +298,9 @@ class MemoryPage(QWidget):
             return
         try:
             it = self.store.add(text, self.add_kind.currentData(), source="user")
+        except sqlite3.Error as e:
+            self._note(f"Couldn't remember it: {e}")
+            return
         except MemoryRefused as e:
             self.add_error.setText(str(e))
             self.add_error.show()
